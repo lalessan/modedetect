@@ -173,6 +173,8 @@ This package builds on the master's thesis work by Mikolaj Jochim ([oida-code/Mo
 
 The pipeline was developed and validated using data from the [NetMob 2025 Data Challenge](https://netmob2025challenge.networks.iit.cnr.it/), which provided large-scale GPS trajectory data with transport mode labels for the Paris region.
 
+This work is part of the [COLINE](https://www.dut-coline.org/) project.
+
 ## License
 
 MIT
