@@ -98,17 +98,29 @@ The pipeline extracts four groups of features:
 
 ## Pipeline Overview
 
+The pipeline has two modes: **single-modal** (one mode per trip) and **multi-modal** (mode changes within a trip). Both share the same feature extraction — the difference is the unit of analysis.
+
+**Training** uses single-modal trips (one known mode label per trip) to learn the classifier and feature selection:
+
+```
+GPS points + mode labels
+  → preprocess (clean coords, filter outliers, drop bad trips)
+  → point-level motion features (speed, acc, jerk, bearing)
+  → aggregate per trip: statistics, percentiles, stop proximity, route matching
+  → JS divergence selects best percentile per feature
+  → XGBoost classifier trained on trip-level features
+```
+
+**Prediction** applies the trained model. For multi-modal trips (`segment=True`), it segments first, then classifies each segment:
+
 ```
 GPS points
-  → clean coordinates, filter short trips, remove speed outliers
-  → extract point-level motion features (speed, acc, jerk, bearing)
-  → aggregate to trip/segment statistics (mean, median, std, percentiles)
-  → JS divergence selects optimal percentile per feature (training only)
-  → GTFS BallTree: stop proximity, endpoint distances, bus route sequences
-  → OSM BallTree: route match percentages, binary route signals
-  → PELT segmentation (for multi-modal trips)
-  → XGBoost classification (flat 7-class or 3-stage hierarchical)
-  → post-processing: endpoint constraints, BUS reclassification
+  → preprocess (clean coords, split at gaps, filter outlier points)
+  → point-level motion features
+  → PELT segmentation: change-point detection on speed + route signals
+  → aggregate per segment: statistics, percentiles, stop proximity, route matching
+  → classify each segment with the trained XGBoost model
+  → post-processing: endpoint constraints, CAR→BUS reclassification, sandwich repair
 ```
 
 ## Configuration
