@@ -128,6 +128,15 @@ ModeDetectConfig(
 
 See [docs/configuration.md](docs/configuration.md) for the full parameter reference.
 
+## Documentation
+
+- [Pipeline Overview](docs/pipeline.md) — the full processing pipeline from GPS to predictions
+- [Feature Reference](docs/features.md) — every feature described with its discriminative purpose
+- [Configuration Reference](docs/configuration.md) — all parameters with defaults and explanations
+- [Data Requirements](docs/data-requirements.md) — GPS format, GTFS, OSM, and how to obtain them
+- [Training vs Prediction](docs/training-vs-prediction.md) — how the pipeline differs between fit() and predict()
+- [API Reference](docs/api.md) — ModeDetector, ModeDetectConfig, all public methods
+
 ## License
 
 MIT

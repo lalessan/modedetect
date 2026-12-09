@@ -1,0 +1,274 @@
+# Pipeline Overview
+
+This document describes the full processing pipeline from raw GPS traces to transport mode predictions.
+
+## Architecture
+
+```
+                         ┌─────────────────────┐
+                         │   Raw GPS points     │
+                         │  (lat, lon, time)    │
+                         └─────────┬───────────┘
+                                   │
+                    ┌──────────────▼──────────────┐
+                    │  1. Preprocessing            │
+                    │  - Remove invalid coords     │
+                    │  - Drop short/brief trips    │
+                    │  - Handle temporal gaps       │
+                    │  - Filter speed outliers      │
+                    └──────────────┬───────────────┘
+                                   │
+                    ┌──────────────▼──────────────┐
+                    │  2. Motion Features           │
+                    │  Per GPS point:               │
+                    │  speed, acc, jerk, bearing,   │
+                    │  bearing change/rate           │
+                    └──────────────┬───────────────┘
+                                   │
+              ┌────────────────────┼────────────────────┐
+              │                    │                     │
+   ┌──────────▼─────────┐  ┌──────▼───────┐  ┌─────────▼──────────┐
+   │ 3. Trip Statistics  │  │ 4. Percentile│  │ 5. Infrastructure   │
+   │ mean, med, std of   │  │    Maps      │  │ - GTFS stop prox.   │
+   │ motion features +   │  │ P50-P95 of   │  │ - OSM route match   │
+   │ straightness, stops,│  │ each motion  │  │ - bus route seq.     │
+   │ entropy, time-of-day│  │ feature      │  │ - endpoint distance  │
+   └──────────┬──────────┘  └──────┬───────┘  └─────────┬──────────┘
+              │                    │                     │
+              └────────────────────┼─────────────────────┘
+                                   │
+                    ┌──────────────▼──────────────┐
+                    │  6. Feature Merging           │
+                    │  JS divergence selects best   │
+                    │  percentile per feature       │
+                    │  (training only)              │
+                    └──────────────┬───────────────┘
+                                   │
+                    ┌──────────────▼──────────────┐
+                    │  7. Segmentation (optional)   │
+                    │  PELT change-point detection  │
+                    │  on speed + bearing + route   │
+                    │  signals                      │
+                    └──────────────┬───────────────┘
+                                   │
+                    ┌──────────────▼──────────────┐
+                    │  8. Classification            │
+                    │  XGBoost (flat 7-class or     │
+                    │  3-stage hierarchical)        │
+                    └──────────────┬───────────────┘
+                                   │
+                    ┌──────────────▼──────────────┐
+                    │  9. Post-processing           │
+                    │  - Endpoint constraints       │
+                    │  - CAR→BUS reclassification   │
+                    │  - Sandwich repair            │
+                    │  - Merge adjacent segments    │
+                    └──────────────┬───────────────┘
+                                   │
+                         ┌─────────▼───────────┐
+                         │   Predictions        │
+                         │  (trip_key, mode)    │
+                         └─────────────────────┘
+```
+
+## Step-by-Step
+
+### Step 1: Preprocessing
+
+**Module:** `modedetect.preprocessing`
+
+Cleans raw GPS input to ensure data quality:
+
+- **Remove invalid coordinates**: drops points with lat outside [-90, 90] or lon outside [-180, 180].
+- **Drop short trips**: trips with fewer than `min_gps_points` (default: 10) GPS points.
+- **Drop brief trips**: trips shorter than `min_trip_duration_s` (default: 180 seconds).
+- **Handle temporal gaps**: gaps larger than `gap_threshold_s` (default: 300 seconds). During training, entire trips with gaps are dropped. During prediction, trips are split at gaps into sub-trips.
+- **Speed outlier filtering**: during training, computes 99th percentile speed per mode and removes entire trips where any point exceeds this threshold. During prediction, iteratively removes individual points exceeding the global speed ceiling (max across all training modes), recomputing speed after each pass.
+- **Stationary trip filter** (training only): drops non-walking trips whose GPS points never go further than `max_range_threshold_m` (default: 150m) from the trip centroid.
+
+### Step 2: Point-Level Motion Features
+
+**Module:** `modedetect.features.motion`
+
+Computes motion features for every GPS point within each trip. All computations are fully vectorized (no per-trip Python loops).
+
+| Feature | Description |
+|---------|-------------|
+| `speed_ms` | Speed in m/s (from provided column, or computed from consecutive coordinates) |
+| `acc_ms2` | Acceleration: Δspeed / Δt |
+| `jerk_ms3` | Jerk: Δacceleration / Δt |
+| `bearing_deg` | Spherical bearing between consecutive points |
+| `bearing_deg_wgs84` | WGS84 ellipsoidal bearing (via pyproj) |
+| `bearing_change_deg_wgs84` | Absolute turn angle to next point |
+| `bearing_rate_deg_wgs84` | Turn angle per second |
+| `dist_bp`, `dist_bp_wgs84` | Inter-point distance (haversine and WGS84) |
+| `dt` | Time delta in seconds |
+
+**Gap handling within trips:** computes per-trip median Δt, adds `gap_offset_s` (default: 13s). Any gap larger than this threshold starts a new internal segment. Features are nulled at segment boundaries to avoid computing derivatives across gaps.
+
+### Step 3: Trip-Level Statistics
+
+**Module:** `modedetect.features.statistics`
+
+Aggregates point-level features into one row per trip (or per segment):
+
+| Feature | Description |
+|---------|-------------|
+| `SPEED_AVG`, `SPEED_MED`, `SPEED_STD` | Mean, median, std of speed |
+| `ACC_AVG`, `ACC_MED`, `ACC_STD` | Mean, median, std of acceleration |
+| `JERK_AVG`, `JERK_MED`, `JERK_STD` | Mean, median, std of jerk |
+| `BC_WGS84_AVG`, `BC_WGS84_MED`, `BC_WGS84_STD` | Bearing change statistics |
+| `BR_WGS84_AVG`, `BR_WGS84_MED`, `BR_WGS84_STD` | Bearing rate statistics |
+| `SPEED_MAX` | Maximum speed |
+| `GPS_POINTS` | Number of GPS points |
+| `TOTAL_TIME` | Trip duration in seconds |
+| `DIST_TOTAL_WGS84` | Total path distance in metres |
+| `STRAIGHTNESS` | Straight-line distance / total distance (1.0 = perfectly straight) |
+| `STOP_FRACTION` | Fraction of points with speed < 1 m/s |
+| `BRIEF_STOP_RATE` | Fraction of stopped episodes lasting 30-120 seconds |
+| `VELOCITY_ENTROPY` | Shannon entropy of speed histogram (10 bins) |
+| `TOD_SIN`, `TOD_COS` | Cyclical time-of-day encoding |
+| `DOW_SIN`, `DOW_COS` | Cyclical day-of-week encoding |
+
+### Step 4: Percentile Maps
+
+**Module:** `modedetect.features.percentiles`
+
+For each trip/segment, computes the 50th, 55th, 60th, ..., 95th percentiles of each motion feature. This yields columns like `SPEED_P50`, `SPEED_P55`, ..., `BR_WGS84_P95`.
+
+**Optimal percentile selection (training only):** for each motion feature (speed, acceleration, jerk, bearing change, bearing rate), selects the single best percentile using Jensen-Shannon divergence. The algorithm:
+
+1. For each percentile column, pool all trips into mode-specific histograms (50 bins, trimmed at 1st and 99th percentiles).
+2. Compute JS divergence for every mode pair.
+3. Average JS divergence across all mode pairs.
+4. Select the percentile that maximizes mean JS divergence per feature.
+
+This reduces the feature space from ~50 percentile columns to ~5 (one per motion feature), keeping only the most discriminative percentile for each.
+
+### Step 5: Infrastructure Features
+
+Three independent feature extractors, all optional (skipped if external data is not configured):
+
+#### 5a. GTFS Stop Proximity
+
+**Module:** `modedetect.features.stops`
+
+Uses a BallTree (haversine metric) built from GTFS transit stop locations. For each GPS point, queries stops within mode-specific radii:
+
+| Mode | Radius | Rationale |
+|------|--------|-----------|
+| Bus | 250m | Frequent stops, often walk-accessible |
+| Metro | 750m | Fewer stations, larger catchment |
+| Rail | 50m | DURATION feature dominates at close range |
+| Tram | 50m | DURATION feature dominates at close range |
+
+**Features produced:**
+
+- `STOPS_NUM_AVG/MAX/MIN` — number of stops near GPS points
+- `STOPS_MINDIST_AVG` — average distance to nearest stop
+- `MIN_DIST_{MODE}` — minimum distance to nearest stop of each transit mode
+- `DURATION_{MODE}` — total seconds spent near stops of each mode
+- `STOPS_MINDIST_P5` through `P95` — percentiles of per-point stop distances
+- `STOPS_CLOSEST_{MODE}_P5` through `P95` — percentiles of closest-mode distance
+
+**Extended GTFS route types:** automatically normalizes extended types (e.g., 401 → metro, 700-799 → bus) to basic GTFS types (0-3).
+
+**Parent station propagation:** child stops (platforms, entrances) inherit route types from their parent station.
+
+#### 5b. Bus Route Sequence
+
+**Module:** `modedetect.features.stops`
+
+Discriminates bus from car by detecting sequential visits to stops on the same bus route. Uses a tighter radius (default: 30m).
+
+- `BUS_SEQ_STOPS` — maximum number of unique stops from a single bus route visited during the trip/segment. A bus typically visits 5-15 stops of the same route; a car passes near random stops from many routes.
+- `BUS_SEQ_ROUTES` — number of bus routes with ≥2 stops visited.
+
+#### 5c. Transit Endpoint Distance
+
+**Module:** `modedetect.features.stops`
+
+For each rail mode (metro, train, tram), computes the distance from the trip/segment start and end points to the nearest station:
+
+- `{MODE}_DIST_START_M` — distance from first GPS point to nearest station
+- `{MODE}_DIST_END_M` — distance from last GPS point to nearest station
+- `{MODE}_DIST_EP_MAX_M` — max(start, end). Used by post-processing endpoint constraints.
+
+#### 5d. OSM Route Matching
+
+**Module:** `modedetect.features.routes`
+
+Builds BallTrees from OSM route geometries for each mode (bus, tram, train, subway, cycling, walking). Cycling and walking networks are filtered to dedicated infrastructure only (cycleways, footways — not regular roads). Route geometries are densified (points interpolated every 10m) for uniform spatial coverage.
+
+For each mode, finds the best-matching route per trip/segment (highest percentage of GPS points within 20m of that route):
+
+- `bus_match_pct`, `tram_match_pct`, `train_match_pct`, `subway_match_pct`, `cycling_match_pct`, `walking_match_pct`
+
+Also computes per-point binary route signals (`_rsig_{mode}`) used by the segmentation step.
+
+### Step 6: Feature Merging
+
+**Module:** `modedetect.detector` (internal)
+
+Merges all feature DataFrames on `trip_key` (and `segment` if segmented). During training, only the optimal percentile columns (selected by JS divergence) are kept — the rest are dropped to reduce feature dimensionality.
+
+### Step 7: Segmentation
+
+**Module:** `modedetect.features.segmentation`
+
+For multi-modal prediction (`segment=True`), trips are segmented using PELT (Pruned Exact Linear Time) change-point detection from the `ruptures` library.
+
+The default segmentation signal includes:
+- Standardized speed and bearing rate (continuous)
+- Six binary route signals: bus, train, subway, tram, cycling, walking (from OSM matching)
+
+All signals are equally weighted at 0.75 (no label leakage — no ground-truth modes used).
+
+**Adaptive parameters:**
+- `min_size` is capped at half the trip length for short trips
+- `jump` is capped at 1/5 of the trip length
+- Penalty fallback chain: tries penalty=20, then 15, 10, 5. If no breakpoints are found even at the lowest penalty, the entire trip becomes one segment.
+
+**Parallelism:** when `n_jobs > 1`, trips are chunked and segmented in parallel via `ProcessPoolExecutor`.
+
+### Step 8: Classification
+
+**Module:** `modedetect.detector`
+
+XGBoost (`multi:softprob`) trained with stratified K-fold cross-validation (default: 5 folds). The best fold model (by macro F1) is kept.
+
+**Class balancing:** by default, uses inverse-frequency sample weights (`class_weight="balanced"`).
+
+**Two model architectures:**
+
+**Flat model** (default): a single 7-class XGBoost classifier over all features.
+
+**Hierarchical model** (`config.hierarchical=True`): three stages:
+1. **Stage 1:** NON_MOTORIZED vs MOTORIZED (movement features only — no infrastructure features)
+2. **Stage 2a:** WALKING vs BIKE (movement features only)
+3. **Stage 2b:** BUS / CAR / SUBWAY / TRAIN / TRAMWAY (all features including infrastructure)
+
+Combined probability: `P(class) = P(group) × P(class | group)`.
+
+**Optional feature selection** (`config.feature_selection=True`): greedy forward selection. Starts with no features, adds the one that most improves macro F1 on a held-out split, stops when no improvement. Parallelized with ThreadPoolExecutor.
+
+**Optional hyperparameter tuning** (`config.hyperparam_tuning=True`): random search over XGBoost hyperparameters (n_estimators, max_depth, learning_rate, subsample, colsample_bytree, min_child_weight, gamma) with 3-fold CV.
+
+### Step 9: Post-processing
+
+**Module:** `modedetect.postprocessing`
+
+Applied after classification when `config.postprocess_enabled=True`.
+
+**Rule 0 — Endpoint constraint:** SUBWAY, TRAIN, and TRAM segments whose start or end is more than 300m from the nearest station are reassigned to the next-best class (from the probability matrix). If no probability matrix is available, falls back to WALKING.
+
+**Rule 1 — CAR → BUS reclassification:** CAR segments with strong bus evidence are reclassified as BUS. Evidence thresholds:
+- `BUS_SEQ_STOPS ≥ 4` (strong evidence alone), or
+- `bus_match_pct ≥ 0.3` and `BUS_SEQ_STOPS ≥ 3`, or
+- `bus_match_pct ≥ 0.4` and `DURATION_BUS ≥ 60`
+
+Skipped if `SPEED_AVG > 25 m/s` (too fast for a bus).
+
+**Rule 2 — Sandwich repair:** BUS-CAR-BUS patterns where the middle CAR segment is short (<50 GPS points or <120 seconds) and has some bus signal (any OSM match or bus stop sequence) → middle segment becomes BUS.
+
+**Rule 3 — Merge adjacent segments:** after reclassification, consecutive segments with the same predicted mode are merged and renumbered.
