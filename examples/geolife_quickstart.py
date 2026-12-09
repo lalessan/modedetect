@@ -112,7 +112,7 @@ def parse_plt_file(path: Path) -> pd.DataFrame:
         return pd.DataFrame(columns=["latitude", "longitude", "altitude", "timestamp"])
 
     df = pd.DataFrame(rows, columns=["latitude", "longitude", "altitude", "timestamp"])
-    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    df["timestamp"] = pd.to_datetime(df["timestamp"], format="%Y-%m-%d %H:%M:%S")
     return df
 
 
@@ -273,10 +273,12 @@ def main():
     # Step 4: Configure and train
     # No GTFS or OSM — using motion features only for this quickstart
     config = ModeDetectConfig(
-        n_workers=args.n_workers,
+        col_trip_key="trip_id",
+        col_main_mode="mode",
+        n_jobs=args.n_workers,
         # GeoLife modes don't need remapping (we already mapped them)
-        remap_modes={},
-        drop_modes=[],
+        mode_remap={},
+        modes_to_drop=[],
     )
 
     model = ModeDetector(config)
@@ -292,18 +294,26 @@ def main():
     logger.info("Predicting on test set...")
     predictions = model.predict(test_gps)
 
-    # Merge predictions with ground truth
-    eval_df = test_trips.merge(predictions, on="trip_id", suffixes=("_true", "_pred"))
-    if "mode_pred" not in eval_df.columns:
-        # predict() returns a 'predicted_mode' column
-        pred_col = [c for c in eval_df.columns if "predict" in c.lower() or c == "mode"]
-        if pred_col:
-            eval_df = eval_df.rename(columns={pred_col[-1]: "mode_pred"})
+    # predict() returns column "trip_key" which may contain sub-trip IDs
+    # (e.g. "trip_000001_sub0") from gap splitting. Map back to original trip_id.
+    predictions = predictions.rename(columns={"trip_key": "trip_id"})
+    predictions["trip_id_orig"] = predictions["trip_id"].str.replace(r"_sub\d+$", "", regex=True)
 
-    true_col = "mode_true" if "mode_true" in eval_df.columns else "mode"
-    pred_col = "mode_pred" if "mode_pred" in eval_df.columns else "predicted_mode"
+    # For trips split into sub-trips, take the most common prediction
+    trip_preds = (
+        predictions.groupby("trip_id_orig")["predicted_mode"]
+        .agg(lambda x: x.value_counts().index[0])
+        .reset_index()
+        .rename(columns={"trip_id_orig": "trip_id"})
+    )
 
-    logger.info("\n%s", classification_report(eval_df[true_col], eval_df[pred_col]))
+    # Merge with ground truth
+    eval_df = test_trips.merge(trip_preds, on="trip_id")
+
+    logger.info(
+        "\n%s",
+        classification_report(eval_df["mode"], eval_df["predicted_mode"]),
+    )
 
     # Save results
     results_path = output_dir / "geolife_results.parquet"

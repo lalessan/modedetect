@@ -12,9 +12,22 @@ pip install modedetect requests
 python geolife_quickstart.py
 ```
 
-This uses motion features only (no external data). For the full feature set
-including public transit stop proximity and route matching, see the GTFS and
-OSM examples below.
+This uses motion features only (no external data). Expected results on GeoLife
+with a person-level 80/20 train/test split:
+
+| Mode | Precision | Recall | F1 | Support |
+|---------|-----------|--------|----|---------|
+| WALKING | 0.97 | 0.75 | 0.85 | 271 |
+| BIKE | 0.92 | 0.55 | 0.69 | 88 |
+| CAR | 0.66 | 0.62 | 0.64 | 168 |
+| SUBWAY | 0.64 | 0.57 | 0.60 | 49 |
+| BUS | 0.34 | 0.51 | 0.40 | 77 |
+| TRAIN | 0.21 | 0.69 | 0.32 | 32 |
+| **Overall** | | | **0.65 accuracy** | **685** |
+
+BUS and TRAIN are hard to distinguish from CAR without infrastructure features
+(GTFS stop proximity, OSM route matching). Adding those improves public transit
+classification significantly — see the GTFS and OSM examples below.
 
 ## Downloading GTFS Data
 
