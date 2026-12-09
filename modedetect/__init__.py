@@ -18,3 +18,8 @@ from .detector import ModeDetector
 from .validation import ModeDetectError
 
 __all__ = ["ModeDetector", "ModeDetectConfig", "ModeDetectError"]
+
+def download_gtfs(*args, **kwargs):
+    """Convenience re-export of :func:`modedetect.data.download_gtfs`."""
+    from .data import download_gtfs as _dl
+    return _dl(*args, **kwargs)

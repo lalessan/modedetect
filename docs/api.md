@@ -158,6 +158,40 @@ Exception raised when input data cannot be processed. All error messages are act
 from modedetect import ModeDetectError
 ```
 
+## Data Download
+
+```python
+from modedetect.data import download_gtfs
+```
+
+### download_gtfs()
+
+```python
+download_gtfs(
+    output_dir,
+    *,
+    bbox=None,              # (lat_min, lat_max, lon_min, lon_max)
+    city=None,              # "copenhagen", "paris", or "beijing"
+    api_key=None,           # or set TRANSITLAND_API_KEY env var
+    start="2023-01",        # YYYY-MM
+    end="2025-12",          # YYYY-MM
+    cadence="quarterly",    # "monthly", "quarterly", or "yearly"
+    min_stops=10,
+) -> dict
+```
+
+Downloads historical GTFS feeds from [Transitland](https://www.transit.land/) for a geographic area. Discovers transit feeds overlapping the bounding box, then downloads one GTFS snapshot per time period for each relevant feed. Returns a manifest dict (also saved as `manifest.json`).
+
+Requires `pip install modedetect[gtfs]` and a free Transitland API key.
+
+**Lower-level functions** are also available in `modedetect.data`:
+- `discover_feeds(bbox, api_key)` — find feeds overlapping a bbox
+- `find_feeds_with_stops_in_bbox(bbox, api_key)` — count stops per feed
+- `fetch_feed_versions(feed_id, api_key)` — get available versions
+- `generate_periods(start, end, cadence)` — create time periods
+- `select_best_version(versions, period)` — pick the best version for a period
+- `download_feed_version(version, out_path, api_key)` — download a single zip
+
 ## Checkpointing
 
 When `checkpoint_dir` is passed to `fit()`, the following checkpoints are saved:

@@ -112,11 +112,27 @@ Place multiple `.zip` files in the same directory to cover different transit age
 
 ### Where to get GTFS data
 
+**Automatic download** — modedetect includes a built-in GTFS downloader using the [Transitland](https://www.transit.land/) API:
+
+```python
+from modedetect.data import download_gtfs
+
+download_gtfs(
+    "data/gtfs/",
+    city="copenhagen",       # or bbox=(lat_min, lat_max, lon_min, lon_max)
+    start="2024-01",
+    end="2024-12",
+    cadence="quarterly",     # one snapshot per quarter
+)
+```
+
+Requires `pip install modedetect[gtfs]` and a free Transitland API key (set via `TRANSITLAND_API_KEY` env variable or `api_key=` argument). City presets: `copenhagen`, `paris`, `beijing`.
+
+**Manual sources:**
+
 - [Transitland](https://www.transit.land/) — aggregated feeds by region
 - [OpenMobilityData](https://transitfeeds.com/) — historical GTFS archives
 - Local transit agencies often publish GTFS feeds on their websites
-
-The included `examples/download_transitland_gtfs.py` script downloads GTFS feeds from Transitland for a given bounding box.
 
 ## OSM Data (Optional)
 

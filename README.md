@@ -7,8 +7,14 @@ Transport mode detection from GPS traces. Classifies trips into walk, bike, car,
 ```bash
 pip install -e .
 
+# With GTFS download support
+pip install -e ".[gtfs]"
+
 # With OSM extraction support
 pip install -e ".[osm]"
+
+# Everything
+pip install -e ".[all]"
 ```
 
 **Requirements:** Python 3.11+
@@ -73,7 +79,12 @@ Column names are configurable via `ModeDetectConfig.col_*`.
 
 Both GTFS and OSM data are optional. Without them, the model uses only motion features.
 
-- **GTFS**: Transit stop locations. Place `.zip` files in a directory and set `config.gtfs_dir`.
+- **GTFS**: Transit stop locations and routes. Download automatically from [Transitland](https://www.transit.land/):
+  ```python
+  from modedetect.data import download_gtfs
+  download_gtfs("data/gtfs/", city="copenhagen", start="2024-01", end="2024-12")
+  ```
+  Or place `.zip` files manually in a directory and set `config.gtfs_dir`.
 - **OSM**: Route network geometries. Pre-extract as parquet files with `ModeDetector.prepare_osm()` or provide pre-built files via `config.osm_routes_dir`.
 
 ## Features
@@ -127,6 +138,13 @@ ModeDetectConfig(
 ```
 
 See [docs/configuration.md](docs/configuration.md) for the full parameter reference.
+
+## Examples
+
+See [`examples/`](examples/) for runnable scripts:
+
+- **[`geolife_quickstart.py`](examples/geolife_quickstart.py)** — Train and evaluate on the open [GeoLife](https://www.microsoft.com/en-us/research/project/geolife-exploring-gps-trajectories/) dataset (downloads automatically)
+- **[`download_gtfs_data.py`](examples/download_gtfs_data.py)** — Download GTFS transit data from Transitland
 
 ## Documentation
 
