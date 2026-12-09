@@ -25,9 +25,12 @@ with a person-level 80/20 train/test split:
 | TRAIN | 0.21 | 0.69 | 0.32 | 32 |
 | **Overall** | | | **0.65 accuracy** | **685** |
 
-BUS and TRAIN are hard to distinguish from CAR without infrastructure features
-(GTFS stop proximity, OSM route matching). Adding those improves public transit
-classification significantly — see the GTFS and OSM examples below.
+**Note:** GeoLife is a historical dataset (2007–2012) from Beijing, so GTFS and
+OSM data are not readily available for the covered area and time period. This
+example uses motion features only and is meant to demonstrate how the package
+works — not as a benchmark of classification performance. With infrastructure
+features (GTFS stop proximity, OSM route matching), public transit modes like
+BUS and TRAIN improve significantly.
 
 ## Downloading GTFS Data
 
