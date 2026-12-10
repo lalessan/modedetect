@@ -18,6 +18,8 @@ import pandas as pd
 from shapely.geometry import LineString, MultiLineString
 from sklearn.neighbors import BallTree
 
+from .._parallel import query_radius_pairs
+
 if TYPE_CHECKING:
     from ..config import ModeDetectConfig
 
@@ -321,9 +323,6 @@ def compute_route_features(
     points_per_trip = base_df.groupby(merge_cols, sort=False, observed=True).size()
     result = points_per_trip.reset_index(name="_n_points")
 
-    CHUNK = 500_000
-    n_chunks = (n_points + CHUNK - 1) // CHUNK
-
     for mode_name in ALL_ROUTE_MODES:
         col = f"{mode_name}_match_pct"
         rbt = route_balltrees.get(mode_name)
@@ -332,33 +331,16 @@ def compute_route_features(
             result[col] = np.nan
             continue
 
-        # ── Chunked BallTree query for this mode ──────────────────────
-        logger.info("Batch route query: %s (%d chunks)...", mode_name, n_chunks)
-        all_route_ids = [None] * n_points
+        # ── BallTree query → (gps_pos, route_idx) pairs, in parallel ──
+        logger.info("Batch route query: %s (%d points)...", mode_name, n_points)
+        flat_gps_pos, flat_route_idx = query_radius_pairs(
+            rbt.tree, gps_rad, rad, config.n_jobs, value_map=rbt.route_idx,
+            desc=f"Route query ({mode_name})",
+        )
 
-        for c in tqdm(range(n_chunks), desc=f"Route query ({mode_name})", unit="chunk"):
-            lo = c * CHUNK
-            hi = min(lo + CHUNK, n_points)
-            ind = rbt.tree.query_radius(gps_rad[lo:hi], r=rad)
-            for j in range(hi - lo):
-                if len(ind[j]) > 0:
-                    all_route_ids[lo + j] = np.unique(rbt.route_idx[ind[j]])
-
-        # ── Explode to (gps_pos, route_idx) pairs ────────────────────
-        gps_pos_list = []
-        route_idx_list = []
-        for i in range(n_points):
-            if all_route_ids[i] is not None:
-                n = len(all_route_ids[i])
-                gps_pos_list.append(np.full(n, i, dtype=np.int64))
-                route_idx_list.append(all_route_ids[i])
-
-        if not gps_pos_list:
+        if len(flat_gps_pos) == 0:
             result[col] = np.nan
             continue
-
-        flat_gps_pos = np.concatenate(gps_pos_list)
-        flat_route_idx = np.concatenate(route_idx_list)
 
         # ── Per-trip, per-route: count matching GPS points ────────────
         flat_df = pd.DataFrame({
@@ -406,19 +388,17 @@ def batch_route_signals(
 
     Uses the same batch BallTree approach as compute_route_features.
     Returns the input DataFrame with added columns: _rsig_bus, _rsig_tram, etc.
+    A point gets 1 if it is near its trip's best route: the route matched by
+    the most points (ties: the route matched first along the trip).
+    Assumes each trip's points are contiguous, as in fit()'s GPS.
     """
-    from tqdm import tqdm
-
     gps_df = gps_df.copy()
     all_lat = gps_df[config.col_latitude].astype("float64").values
     all_lon = gps_df[config.col_longitude].astype("float64").values
     gps_rad = np.radians(np.column_stack([all_lat, all_lon]))
     rad = config.route_search_radius_m / EARTH_RADIUS_M
     n_points = len(gps_df)
-    trip_keys = gps_df[config.col_trip_key].values
-
-    CHUNK = 500_000
-    n_chunks = (n_points + CHUNK - 1) // CHUNK
+    trip_codes = pd.factorize(gps_df[config.col_trip_key])[0]
 
     for mode_name in ALL_ROUTE_MODES:
         col = f"_rsig_{mode_name}"
@@ -428,47 +408,22 @@ def batch_route_signals(
             gps_df[col] = np.int8(0)
             continue
 
-        # ── Batch BallTree query ──
-        logger.info("Batch route signal: %s (%d chunks)...", mode_name, n_chunks)
-        all_route_ids = [None] * n_points
-
-        for c in tqdm(range(n_chunks), desc=f"Route signal ({mode_name})", unit="chunk"):
-            lo = c * CHUNK
-            hi = min(lo + CHUNK, n_points)
-            ind = rbt.tree.query_radius(gps_rad[lo:hi], r=rad)
-            for j in range(hi - lo):
-                if len(ind[j]) > 0:
-                    all_route_ids[lo + j] = np.unique(rbt.route_idx[ind[j]])
-
-        # ── Per-trip best route → binary signal ──
+        logger.info("Batch route signal: %s (%d points)...", mode_name, n_points)
+        pos, route = query_radius_pairs(
+            rbt.tree, gps_rad, rad, config.n_jobs, value_map=rbt.route_idx,
+            desc=f"Route signal ({mode_name})",
+        )
         signal = np.zeros(n_points, dtype=np.int8)
-
-        # Group by trip to find the best route per trip
-        trip_start = {}
-        trip_end = {}
-        for i in range(n_points):
-            tk = trip_keys[i]
-            if tk not in trip_start:
-                trip_start[tk] = i
-            trip_end[tk] = i + 1
-
-        for tk, lo in trip_start.items():
-            hi = trip_end[tk]
-            # Count hits per route for this trip
-            route_counts: dict[int, int] = {}
-            for i in range(lo, hi):
-                if all_route_ids[i] is not None:
-                    for rid in all_route_ids[i]:
-                        route_counts[rid] = route_counts.get(rid, 0) + 1
-
-            if not route_counts:
-                continue
-
-            # Best route = most hits
-            best_route = max(route_counts, key=route_counts.get)
-            for i in range(lo, hi):
-                if all_route_ids[i] is not None and best_route in all_route_ids[i]:
-                    signal[i] = 1
+        if len(pos):
+            trip = trip_codes[pos]
+            hits = pd.DataFrame({"trip": trip, "route": route, "order": np.arange(len(pos))})
+            per_route = hits.groupby(["trip", "route"], sort=False).agg(
+                n=("order", "size"), first=("order", "min")).reset_index()
+            best = (per_route.sort_values(["trip", "n", "first"], ascending=[True, False, True])
+                    .drop_duplicates("trip"))
+            best_route = np.full(trip_codes.max() + 1, -1, dtype=np.int64)
+            best_route[best["trip"].to_numpy()] = best["route"].to_numpy()
+            signal[pos[route == best_route[trip]]] = 1
 
         gps_df[col] = signal
 

@@ -19,6 +19,8 @@ import numpy as np
 import pandas as pd
 from sklearn.neighbors import BallTree
 
+from .._parallel import query_radius_pairs
+
 if TYPE_CHECKING:
     from ..config import ModeDetectConfig
 
@@ -603,35 +605,13 @@ def compute_bus_route_sequence_features(
     gps_rad = np.radians(np.column_stack([all_lat, all_lon]))
     rad = radius_m / EARTH_RADIUS_M
 
-    # Chunked BallTree query with progress bar
-    chunk_size = 500_000
-    point_indices = []
-    stop_indices = []
-    n_chunks = (n_points + chunk_size - 1) // chunk_size
-
-    for chunk_i in tqdm(range(n_chunks), desc="Bus route seq (BallTree)",
-                        unit="chunk"):
-        start = chunk_i * chunk_size
-        end = min(start + chunk_size, n_points)
-        chunk_rad = gps_rad[start:end]
-
-        idx_arrays = tree.query_radius(chunk_rad, r=rad)
-
-        for j, idx_arr in enumerate(idx_arrays):
-            if len(idx_arr) == 0:
-                continue
-            bus_mask = is_bus_stop[idx_arr]
-            if bus_mask.any():
-                bus_hits = idx_arr[bus_mask]
-                point_indices.append(np.full(len(bus_hits), start + j, dtype=np.int32))
-                stop_indices.append(bus_hits.astype(np.int32))
-
-    if point_indices:
-        hit_point_idx = np.concatenate(point_indices)
-        hit_stop_idx = np.concatenate(stop_indices)
-    else:
-        hit_point_idx = np.array([], dtype=np.int32)
-        hit_stop_idx = np.array([], dtype=np.int32)
+    # BallTree query → (point, bus stop) pairs, in parallel
+    hit_point_idx, hit_stop_idx = query_radius_pairs(
+        tree, gps_rad, rad, config.n_jobs, keep_mask=is_bus_stop,
+        desc="Bus route seq (BallTree)",
+    )
+    hit_point_idx = hit_point_idx.astype(np.int32)
+    hit_stop_idx = hit_stop_idx.astype(np.int32)
 
     if len(hit_point_idx) == 0:
         # No bus stop hits at all — return zeros

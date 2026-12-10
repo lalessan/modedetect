@@ -11,8 +11,12 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
+
+from .._parallel import map_group_chunks
 
 if TYPE_CHECKING:
     from ..config import ModeDetectConfig
@@ -53,6 +57,13 @@ def compute_trip_statistics(
     """
     key_col = config.col_trip_key
     group_cols = [key_col] if segment_col is None else [key_col, segment_col]
+
+    # Every group is independent: run chunks of whole groups in parallel
+    parts = map_group_chunks(compute_trip_statistics, gps_df.dropna(subset=[key_col]),
+                             group_cols, config.n_jobs, replace(config, n_jobs=1),
+                             trips_df, segment_col, desc="Trip statistics")
+    if parts is not None:
+        return pd.concat(parts, ignore_index=True)
 
     # Drop rows with NaN trip key
     gps_df = gps_df.dropna(subset=[key_col])

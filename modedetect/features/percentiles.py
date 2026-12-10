@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
+from .._parallel import map_group_chunks
+
 if TYPE_CHECKING:
     from ..config import ModeDetectConfig
 
@@ -46,6 +48,21 @@ def compute_percentile_map(
     Returns a DataFrame with one row per trip (or trip+segment), with columns
     like ``SPEED_P50``, ``SPEED_P55``, ..., ``BR_WGS84_P95``.
     """
+    key_col = config.col_trip_key
+    group_cols = [key_col] if segment_col is None else [key_col, segment_col]
+
+    parts = map_group_chunks(_percentile_map_serial, gps_df, group_cols, config.n_jobs,
+                             config, segment_col, desc="Percentile maps")
+    if parts is not None:
+        return pd.concat(parts, ignore_index=True)
+    return _percentile_map_serial(gps_df, config, segment_col)
+
+
+def _percentile_map_serial(
+    gps_df: pd.DataFrame,
+    config: ModeDetectConfig,
+    segment_col: str | None = None,
+) -> pd.DataFrame:
     key_col = config.col_trip_key
     group_cols = [key_col] if segment_col is None else [key_col, segment_col]
     quantile_fracs = [p / 100.0 for p in config.percentile_levels]
