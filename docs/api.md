@@ -29,7 +29,7 @@ model.fit(
 Train the model from labelled GPS data.
 
 **Parameters:**
-- `gps_df` — GPS points with columns matching `config.col_*` (latitude, longitude, timestamp, trip_key, optionally speed_kmh).
+- `gps_df` — GPS points with columns matching `config.col_*` (latitude, longitude, timestamp, trip_key). Speed is computed from the coordinates unless `config.col_speed_kmh` names a reported-speed column.
 - `trips_df` — Trip metadata with `trip_key` and `main_mode`. Optionally `mode_1`, `mode_2`, ... for multi-modal label detection.
 - `checkpoint_dir` — If set, intermediate results are saved/loaded as parquet files to avoid recomputing expensive steps on reruns. Checkpoints are automatically invalidated when configuration changes.
 
@@ -38,7 +38,7 @@ Train the model from labelled GPS data.
 **What happens during fit:**
 1. Validates input schemas and data quality.
 2. Auto-detects multi-modal labels; if found, filters to single-modal trips for training.
-3. Cleans GPS data (invalid coordinates, short trips, speed outliers, stationary trips).
+3. Cleans GPS data: invalid coordinates, label-free cleaning (`clean_gps`, on by default; the same as in `predict()`), short and brief trips. With `fit_label_filters=True`, also per-mode speed outliers and non-walking stationary trips.
 4. Extracts point-level motion features.
 5. Computes trip statistics and percentile maps.
 6. Selects optimal percentiles via JS divergence.
@@ -120,6 +120,8 @@ model.config.gtfs_dir = Path("data/gtfs/")
 model.config.osm_routes_dir = Path("data/osm_routes/")
 ```
 
+Bundles saved before version 0.2.0 do not store the GPS-preparation settings added in 0.2.0. They are loaded with the settings of their time (reported speed, no label-free cleaning, label-based training filters, gap split and speed ceiling in prediction; see `modedetect.config.LEGACY_DEFAULTS`), so their predictions do not change.
+
 ### prepare_osm()
 
 ```python
@@ -157,6 +159,16 @@ Exception raised when input data cannot be processed. All error messages are act
 ```python
 from modedetect import ModeDetectError
 ```
+
+## clean_gps()
+
+```python
+from modedetect.cleaning import clean_gps
+
+cleaned = clean_gps(gps_df, config, report=None) -> pd.DataFrame
+```
+
+The label-free cleaning that `fit()` and `predict()` run when `config.clean_gps=True`, available on its own. `gps_df` needs the columns named by `config.col_*`. Pass an empty dict as `report` to get, for each step, the number of points before and after and the trips it removed, and the reasons unreliable trips were dropped. See [pipeline.md](pipeline.md#label-free-gps-cleaning).
 
 ## Data Download
 

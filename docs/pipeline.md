@@ -15,7 +15,7 @@ Training uses **single-modal trips** — each trip has one known mode label. Fea
          │
          ▼
   1. Preprocessing
-     Clean coords, drop short trips, handle gaps, filter speed outliers
+     Clean coords, label-free cleaning, drop short trips
          │
          ▼
   2. Point-level motion features
@@ -57,7 +57,8 @@ For multi-modal prediction (`predict(gps_df, segment=True)`), segmentation happe
          │
          ▼
   1. Preprocessing
-     Clean coords, split trips at temporal gaps, filter outlier points
+     Clean coords, label-free cleaning, drop short trips
+     (same as training)
          │
          ▼
   2. Point-level motion features + route signals
@@ -92,16 +93,42 @@ For multi-modal prediction (`predict(gps_df, segment=True)`), segmentation happe
 
 ### Step 1: Preprocessing
 
-**Module:** `modedetect.preprocessing`
+**Modules:** `modedetect.preprocessing`, `modedetect.cleaning`
 
-Cleans raw GPS input to ensure data quality:
+Cleans raw GPS input to ensure data quality. With the default settings, `fit()` and `predict()` run the same steps, none of which uses mode labels. The steps run in this order:
 
-- **Remove invalid coordinates**: drops points with lat outside [-90, 90] or lon outside [-180, 180].
-- **Drop short trips**: trips with fewer than `min_gps_points` (default: 10) GPS points.
-- **Drop brief trips**: trips shorter than `min_trip_duration_s` (default: 180 seconds).
-- **Handle temporal gaps**: gaps larger than `gap_threshold_s` (default: 300 seconds). During training, entire trips with gaps are dropped. During prediction, trips are split at gaps into sub-trips.
-- **Speed outlier filtering**: during training, computes 99th percentile speed per mode and removes entire trips where any point exceeds this threshold. During prediction, iteratively removes individual points exceeding the global speed ceiling (max across all training modes), recomputing speed after each pass.
-- **Stationary trip filter** (training only): drops non-walking trips whose GPS points never go further than `max_range_threshold_m` (default: 150m) from the trip centroid.
+1. **Remove invalid coordinates**: drops points with lat outside [-90, 90] or lon outside [-180, 180].
+2. **Label-free GPS cleaning** (`clean_gps=True`, the default): applied identically in `fit()` and `predict()`, and never uses mode labels. See [Label-free GPS cleaning](#label-free-gps-cleaning) below.
+3. **Handle temporal gaps**: gaps larger than `gap_threshold_s` (default: 300 seconds) are logged. Trips with gaps are kept: gaps are handled inside the motion feature extraction (Step 2), which never computes derivatives across a gap. With `predict_split_gaps=True` (off by default), prediction also splits trips at gaps into sub-trips.
+4. **Drop short trips**: trips with fewer than `min_gps_points` (default: 10) GPS points.
+5. **Drop brief trips**: trips shorter than `min_trip_duration_s` (default: 180 seconds).
+6. **Speed thresholds** (training): computes the 99th-percentile speed per mode and stores the thresholds in the model artifact.
+
+Speed is computed from consecutive coordinates (`col_speed_kmh=None`, the default); the first point of each trip has no speed.
+
+**Optional steps, off by default** (the behaviour before 0.2.0, see [configuration.md](configuration.md#defaults-before-020)). They make training and prediction data differ, because the training-only ones use mode labels and the others run only in prediction:
+
+- `fit_label_filters=True` (training only): removes trips where any point exceeds the speed threshold of its mode, and drops non-walking trips whose GPS points never go further than `max_range_threshold_m` (default: 150m) from the trip centroid.
+- `predict_speed_ceiling=True` (prediction only): iteratively removes individual points exceeding the global speed ceiling (`max_speed_ms` if set, otherwise the maximum of the stored per-mode thresholds), recomputing speed after each pass.
+- `predict_split_gaps=True` (prediction only): splits trips at gaps longer than `gap_threshold_s`.
+
+In prediction, if cleaning or the speed ceiling removed any points, trips that became too short or too brief are dropped and all motion features (speed, acceleration, jerk, bearing) are recomputed from the remaining points.
+
+#### Label-free GPS cleaning
+
+**Module:** `modedetect.cleaning`
+
+On by default (`clean_gps=True`). Each sub-step can be switched off through its configuration parameter (see [configuration.md](configuration.md#label-free-gps-cleaning)):
+
+| Sub-step | What it does | Default |
+|----------|--------------|---------|
+| Zigzag fix | Removes the middle point B of A→B→C when the path reverses direction by more than `clean_zigzag_angle_deg`, with both legs longer than `clean_zigzag_min_dist_m`. Repeated up to `clean_zigzag_max_passes` times. Intended for data with interleaved location streams (as seen in the Copenhagen data). | Off |
+| Spike fix | Moves isolated position spikes back onto the path: a spiked first/last point is snapped to its neighbour; an interior point whose detour exceeds `clean_spike_detour_ratio` × the direct distance (and `clean_spike_min_detour_m`) is moved onto the time-weighted line between its neighbours. | On |
+| Thinning | Keeps each trip's first point, then each point at least `clean_min_interval_s` (default 5 s) after the last kept one, so traces with different sampling rates become comparable. | On |
+| Stationary trips | Drops trips whose points all lie within `clean_stationary_m` (default 150 m) of the trip centroid, for all modes. | On |
+| Unreliable trips | Drops trips with fewer than `min_gps_points` points, a single step longer than `clean_max_jump_m` (off by default; it removes metro and rail trips with gaps), a point-to-point speed above `clean_max_speed_kmh` (default 500 km/h, checked on steps of at least 5 s), or a median sampling interval above `clean_max_median_interval_s` (default 120 s). | On |
+
+`clean_gps()` can also be called directly on a GPS DataFrame; passing a `report` dict returns, for every sub-step, the number of points before and after and the trips it removed.
 
 ### Step 2: Point-Level Motion Features
 
@@ -111,7 +138,7 @@ Computes motion features for every GPS point within each trip. All computations 
 
 | Feature | Description |
 |---------|-------------|
-| `speed_ms` | Speed in m/s (from provided column, or computed from consecutive coordinates) |
+| `speed_ms` | Speed in m/s (from provided column, or computed from consecutive coordinates; the first point of each trip then has no speed) |
 | `acc_ms2` | Acceleration: Δspeed / Δt |
 | `jerk_ms3` | Jerk: Δacceleration / Δt |
 | `bearing_deg` | Spherical bearing between consecutive points |
@@ -140,7 +167,7 @@ All signals are equally weighted at 0.75 (no label leakage — no ground-truth m
 - `jump` is capped at 1/5 of the trip length
 - Penalty fallback chain: tries penalty=20, then 15, 10, 5. If no breakpoints are found even at the lowest penalty, the entire trip becomes one segment.
 
-**Parallelism:** when `n_jobs > 1`, trips are chunked and segmented in parallel via `ProcessPoolExecutor`.
+**Parallelism:** when `n_jobs > 1`, trips are chunked and segmented in parallel via `ProcessPoolExecutor` (see [Parallelism](#parallelism)).
 
 ### Step 4: Feature Aggregation
 
@@ -224,6 +251,16 @@ Discriminates bus from car by detecting sequential visits to stops on the same b
 - `BUS_SEQ_STOPS` — maximum number of unique stops from a single bus route visited during the trip/segment. A bus typically visits 5-15 stops of the same route; a car passes near random stops from many routes.
 - `BUS_SEQ_ROUTES` — number of bus routes with ≥2 stops visited.
 
+**Bus-Stop Dwell** (optional, `dwell_features=True`)
+
+**Module:** `modedetect.features.stops`
+
+Also separates bus from car, by where the vehicle stops. A stop event is a run of points slower than `dwell_speed_ms` (1 m/s) lasting at least `dwell_min_s` (10 s). It is at a bus stop if a bus stop lies within `dwell_bus_radius_m` (30 m) of one of its points. A bus stops mostly at bus stops; a car stops at traffic lights and junctions.
+
+- `DWELL_PER_KM` — stop events per km
+- `DWELL_BUS_PER_KM` — stop events at bus stops per km
+- `DWELL_BUS_FRAC` — share of stop events at bus stops
+
 **Transit Endpoint Distance**
 
 **Module:** `modedetect.features.stops`
@@ -293,3 +330,15 @@ Skipped if `SPEED_AVG > 25 m/s` (too fast for a bus).
 **Rule 2 — Sandwich repair:** BUS-CAR-BUS patterns where the middle CAR segment is short (<50 GPS points or <120 seconds) and has some bus signal (any OSM match or bus stop sequence) → middle segment becomes BUS.
 
 **Rule 3 — Merge adjacent segments:** after reclassification, consecutive segments with the same predicted mode are merged and renumbered.
+
+## Parallelism
+
+Set `n_jobs` (`-1` = all cores) to run the slow steps across processes:
+
+- GTFS stop proximity and bus route sequence (BallTree queries over GPS points)
+- OSM route matching and per-point route signals (BallTree queries over GPS points)
+- Trip/segment statistics and percentile maps (chunks of whole trips)
+- PELT segmentation (chunks of trips; trips with fewer than 4 points are never split)
+- Greedy feature selection (threads)
+
+Large inputs (the GPS frame, coordinate arrays, BallTrees) are shared with the workers once rather than copied per task, and results are returned in the original order, so the output is identical to a single-process run. Worker processes never start further workers.

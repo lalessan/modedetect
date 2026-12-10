@@ -129,6 +129,16 @@ During training, JS divergence selects the best percentile per feature group, sa
 | `BUS_SEQ_STOPS` | Max unique stops from a single bus route visited | Bus: 5-15 (sequential visits); car: 0-2 (random proximity) |
 | `BUS_SEQ_ROUTES` | Number of bus routes with ≥2 stops visited | Bus: usually 1-2; car: 0 |
 
+### Bus-stop dwell features
+
+Only with `dwell_features=True` (off by default). A stop event is a run of consecutive points slower than `dwell_speed_ms` (default 1 m/s) lasting at least `dwell_min_s` (default 10 s, counted from the last moving point). It is at a bus stop if one of its points lies within `dwell_bus_radius_m` (default 30 m) of a bus stop. Trips or segments shorter than 100 m get NaN for the per-km features.
+
+| Feature | Description | Discriminative for |
+|---------|-------------|-------------------|
+| `DWELL_PER_KM` | Stop events per km travelled | Stop-and-go traffic vs free flow |
+| `DWELL_BUS_PER_KM` | Stop events at a bus stop per km | Bus: stops at bus stops; car: rarely |
+| `DWELL_BUS_FRAC` | Share of stop events at a bus stop (NaN without stop events) | Bus vs car stopping at lights and junctions |
+
 ### Transit endpoint features
 
 | Feature pattern | Example | Description |

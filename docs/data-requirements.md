@@ -17,7 +17,7 @@ The core input is a pandas DataFrame of GPS points. Each row is one GPS measurem
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `speed_kmh` | float | GPS-reported speed in km/h. If absent or `config.col_speed_kmh=None`, speed is computed from consecutive coordinates. |
+| `speed_kmh` | float | GPS-reported speed in km/h. Ignored by default: speed is computed from consecutive coordinates. Used only if `config.col_speed_kmh` names it. |
 
 ### Column name customization
 
@@ -29,13 +29,12 @@ config = ModeDetectConfig(
     col_longitude="lon",
     col_timestamp="time",
     col_trip_key="id",
-    col_speed_kmh=None,  # compute from coordinates
 )
 ```
 
 ### Data quality guidelines
 
-- **Sampling rate:** works best with 1-10 second intervals. Coarser data (30s+) will produce noisier features.
+- **Sampling rate:** works best with 1-10 second intervals. Coarser data (30s+) will produce noisier features. With the default cleaning (`clean_gps=True`), traces are thinned to at most one point every `clean_min_interval_s` (default 5 s), and trips with a median interval above `clean_max_median_interval_s` (default 120 s) are dropped.
 - **Minimum trip size:** trips with fewer than 10 points or shorter than 180 seconds are dropped by default.
 - **Coordinate precision:** at least 5 decimal places (~1m resolution) recommended.
 - **Sorting:** data does not need to be pre-sorted; the pipeline sorts by trip_key and timestamp internally.

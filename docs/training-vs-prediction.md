@@ -4,40 +4,57 @@ The pipeline behaves differently during `fit()` and `predict()`. This document s
 
 ## Overview
 
+With the default settings, `fit()` and `predict()` prepare GPS in the same way: the same label-free cleaning, the same speed (computed from coordinates), and no filter that runs on only one side.
+
 | Aspect | fit() | predict() |
 |--------|-------|-----------|
 | Labels required | Yes | No |
-| Temporal gaps | Drop entire trip | Split into sub-trips |
-| Speed outliers | Remove entire trip (per-mode threshold) | Remove individual points (global threshold) |
-| Stationary trips | Dropped (non-walking, range < 150m) | Kept |
+| Label-free cleaning (`clean_gps`, on by default) | Applied | Applied identically |
+| Speed | Computed from coordinates | Computed from coordinates |
+| Temporal gaps | Trip kept; handled within motion features | Same¹ |
+| Speed outliers | Trips kept² | Points kept¹ |
+| Stationary trips | Dropped by the cleaning (all modes)² | Dropped by the cleaning (all modes) |
 | Multi-modal trips | Filtered out for training | Segmented via PELT |
 | JS divergence | Computed (selects optimal percentiles) | Uses stored selection |
-| Speed thresholds | Computed from data (99th pct per mode) | Uses stored thresholds |
+| Speed thresholds | Computed from data (99th pct per mode) | Used only with `predict_speed_ceiling=True` |
 | Checkpointing | Supported | Not supported |
+
+¹ With `predict_split_gaps=True` / `predict_speed_ceiling=True`, prediction splits trips at gaps / removes points above a global speed ceiling.
+² With `fit_label_filters=True`, training removes trips with a point above their mode's speed threshold, and non-walking trips with range < 150 m.
+
+These switches restore the behaviour before 0.2.0 (see [configuration.md](configuration.md#defaults-before-020)). Models saved before 0.2.0 load with it automatically. On NetMob25 (held-out people), the new defaults raised macro F1 from 0.67 to 0.79. Metro recall alone went from 0.27 to 0.71 once the prediction-only gap split and speed ceiling were turned off.
+
+## Label-Free Cleaning
+
+With `clean_gps=True` (the default), the same cleaning (spike fix, thinning, stationary and unreliable trip removal, and optionally the zigzag fix) is applied in `fit()` and `predict()`, before any other filtering. It uses no labels, so training data is cleaned exactly like the data the model is later applied to. With `fit_label_filters=False` (the default), it replaces the two label-based training filters, so that training and prediction trips are selected by the same rules. See [pipeline.md](pipeline.md#label-free-gps-cleaning) for the individual steps.
 
 ## Temporal Gap Handling
 
 A temporal gap is a pause longer than `gap_threshold_s` (default: 300 seconds) between consecutive GPS points within a trip.
 
-**Training (`fit()`):** the entire trip is dropped. The rationale is that gaps indicate missing data — the trip's motion profile is unreliable, and the label may not reflect the actual travel during the gap.
+**Training (`fit()`):** the trip is kept. Gaps are handled inside the motion feature extraction, which splits each trip into internal segments at gaps and never computes speed, acceleration or bearing across a gap. The trip keeps its single label.
 
-**Prediction (`predict()`):** the trip is split at each gap into sub-trips with new keys (`{original_key}__0`, `{original_key}__1`, ...). Each sub-trip is classified independently.
+**Prediction (`predict()`):** the same; the trip is kept whole. With `predict_split_gaps=True`, the trip is instead split at each gap into sub-trips with new keys (`{original_key}__0`, `{original_key}__1`, ...), each classified independently. This cuts metro and rail trips at tunnel gaps, which the model never saw in training.
 
 ## Speed Outlier Filtering
 
 GPS data sometimes contains erroneous speed readings (e.g., GPS jumps, tunnels, indoor reflections).
 
-**Training (`fit()`):** computes the 99th percentile speed for each mode (e.g., WALKING: 6.2 m/s, CAR: 38.5 m/s). Removes entire trips where any GPS point exceeds the per-mode threshold. The thresholds are stored in the model artifact.
+By default, no speed filter runs in either `fit()` or `predict()`. Trips with impossible speeds are removed by the label-free cleaning (`clean_max_speed_kmh`, 500 km/h), and isolated spikes are corrected by its spike fix.
 
-**Prediction (`predict()`):** uses the maximum threshold across all modes as a global speed ceiling. Iteratively removes individual GPS points exceeding this ceiling, recomputing speed from the new consecutive points after each pass (up to 10 iterations). This iterative approach is needed because removing a jump point makes its neighbours adjacent, and their implied speed may now also exceed the ceiling.
+**Training (`fit()`):** computes the 99th percentile speed for each mode (e.g., WALKING: 6.2 m/s, CAR: 38.5 m/s) and stores the thresholds in the model artifact. With `fit_label_filters=True`, it also removes entire trips where any GPS point exceeds the per-mode threshold.
+
+**Prediction (`predict()`, only with `predict_speed_ceiling=True`):** uses the maximum threshold across all modes as a global speed ceiling. Iteratively removes individual GPS points exceeding this ceiling, recomputing speed from the new consecutive points after each pass (up to 10 iterations). This iterative approach is needed because removing a jump point makes its neighbours adjacent, and their implied speed may now also exceed the ceiling. If any points were removed, trips that became too short or too brief are dropped and all motion features (speed, acceleration, jerk, bearing) are recomputed from the remaining points, as in `fit()`.
 
 ## Stationary Trip Filter
 
-**Training only.** Non-walking trips whose GPS points never go further than `max_range_threshold_m` (default: 150m) from the trip centroid are dropped. These are typically parked cars with GPS drift — the GPS wanders but the vehicle never moved.
+**Training only, with `fit_label_filters=True`** (off by default). Non-walking trips whose GPS points never go further than `max_range_threshold_m` (default: 150m) from the trip centroid are dropped. These are typically parked cars with GPS drift — the GPS wanders but the vehicle never moved.
 
 This filter is not applied during prediction because:
 1. We don't know the mode yet (can't distinguish walking from stationary car).
 2. Very short trips within a small area are still valid predictions.
+
+By default, the label-free cleaning's own stationary filter (`clean_stationary_m`, 150 m) is used instead. It drops such trips for all modes, in both training and prediction.
 
 ## Multi-Modal Trip Handling
 
@@ -73,4 +90,4 @@ Checkpoints are validated:
 - Per-point BallTree caches include a config hash (radii + stop count) to detect configuration changes.
 - If the number of GPS points changes, caches are recomputed.
 
-Prediction does not use checkpoints — features are computed fresh each time. For large-scale prediction, the `examples/predict_copenhagen.py` script implements its own checkpointing at a higher level (after GPS cleaning, after feature extraction).
+Prediction does not use checkpoints — features are computed fresh each time. For large-scale prediction, save intermediate results yourself (e.g. after GPS cleaning and after feature extraction) or predict in batches of trips.

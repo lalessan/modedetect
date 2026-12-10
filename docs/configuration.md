@@ -22,7 +22,7 @@ Adapt to your dataset's column names. Defaults match the NetMob25 format.
 | `col_longitude` | str | `"longitude"` | Longitude column |
 | `col_timestamp` | str | `"timestamp"` | Timestamp column |
 | `col_trip_key` | str | `"trip_key"` | Trip identifier column |
-| `col_speed_kmh` | str \| None | `"speed_kmh"` | GPS-reported speed column. Set to `None` to compute speed from coordinates. |
+| `col_speed_kmh` | str \| None | `None` | Speed is computed from consecutive coordinates. Set to a column name (e.g. `"speed_kmh"`) to use a GPS-reported speed instead. Not recommended: reported speed is often missing or defined differently across devices. |
 | `col_main_mode` | str | `"main_mode"` | Transport mode label column (only needed for `fit()`) |
 
 ## Mode Consolidation
@@ -40,14 +40,53 @@ Controls how mode labels are remapped and filtered before training.
 |-----------|------|---------|-------------|
 | `min_gps_points` | int | `10` | Trips with fewer points are dropped |
 | `min_trip_duration_s` | int | `180` | Trips shorter than this (seconds) are dropped |
-| `max_range_threshold_m` | float | `150.0` | Non-walking trips whose GPS points never go further than this from the centroid are dropped (training only) |
-| `gap_threshold_s` | float | `300.0` | Temporal gaps larger than this trigger trip splitting (prediction) or trip dropping (training) |
+| `max_range_threshold_m` | float | `150.0` | Non-walking trips whose GPS points never go further than this from the centroid are dropped (training only; used only when `fit_label_filters=True`) |
+| `gap_threshold_s` | float | `300.0` | Temporal gaps larger than this are logged. Gaps are handled within the motion features. With `predict_split_gaps=True`, prediction also splits trips into sub-trips at such gaps. |
+| `predict_split_gaps` | bool | `False` | In prediction, split trips at gaps larger than `gap_threshold_s`. The default keeps trips whole, as in fit(). Splitting cuts metro and rail trips at their tunnel gaps. |
 
 ## Speed Outlier Filtering
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `max_speed_ms` | float \| None | `None` | Hard speed ceiling in m/s. If `None`, uses the max 99th-percentile across all modes (learned during training). |
+| `max_speed_ms` | float \| None | `None` | Speed ceiling in m/s used in prediction when `predict_speed_ceiling=True`. If `None`, uses the max 99th-percentile across all modes (learned during training). |
+| `predict_speed_ceiling` | bool | `False` | In prediction, remove points faster than the speed ceiling. Off by default because fit() has no point-level speed filter. |
+| `fit_label_filters` | bool | `False` | Apply the two label-based training filters (per-mode speed outliers, non-walking stationary trips). Off by default: the label-free cleaning selects training trips with the same rules as prediction trips. |
+
+## Label-Free GPS Cleaning
+
+On by default. Applied identically in `fit()` and `predict()`; uses no labels. See [pipeline.md](pipeline.md#label-free-gps-cleaning) for what each step does.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `clean_gps` | bool | `True` | Enable label-free cleaning. All parameters below have no effect when `False`. |
+| `clean_zigzag_angle_deg` | float \| None | `None` | Remove a point when the path reverses by more than this angle. `None` skips the zigzag fix. Use e.g. `150` for data with interleaved location streams. |
+| `clean_zigzag_min_dist_m` | float | `10.0` | Both legs of a zigzag must be longer than this |
+| `clean_zigzag_max_passes` | int | `10` | Maximum number of zigzag passes |
+| `clean_spike_detour_ratio` | float \| None | `2.5` | A point is a spike if the detour through it is more than this many times the direct distance between its neighbours. `None` skips the spike fix. |
+| `clean_spike_min_detour_m` | float | `50.0` | Minimum detour (m) for a point to count as a spike |
+| `clean_min_interval_s` | float | `5.0` | Thinning: keep one point every this many seconds. `0` disables thinning. |
+| `clean_stationary_m` | float | `150.0` | Drop trips whose points all lie within this distance of the centroid (all modes). `0` keeps them. |
+| `clean_max_jump_m` | float \| None | `None` | Drop trips with a single step longer than this. Off by default: metro and rail trips often have multi-km steps across signal gaps, and the check removed about half of them. Use e.g. `2000` for data with cell-tower jumps (such as Google Timeline). |
+| `clean_max_speed_kmh` | float \| None | `500.0` | Drop trips with a point-to-point speed above this, checked on steps of at least 5 s. `None` disables the check. |
+| `clean_max_median_interval_s` | float \| None | `120.0` | Drop trips whose median sampling interval exceeds this. `None` disables the check. |
+
+Trips with fewer than `min_gps_points` points after cleaning are also dropped.
+
+## Defaults before 0.2.0
+
+Version 0.2.0 changed five defaults so that `fit()` and `predict()` prepare GPS the same way. To get the previous behaviour, set:
+
+```python
+config = ModeDetectConfig(
+    col_speed_kmh="speed_kmh",     # reported speed
+    clean_gps=False,               # no label-free cleaning
+    fit_label_filters=True,        # label-based training filters
+    predict_split_gaps=True,       # split prediction trips at gaps
+    predict_speed_ceiling=True,    # point-level speed ceiling in prediction
+)
+```
+
+Model bundles saved before 0.2.0 do not contain these fields. `ModeDetector.load()` fills them with the old values (`modedetect.config.LEGACY_DEFAULTS`), so an old model keeps predicting as it did when it was trained.
 
 ## Motion Features
 
@@ -72,6 +111,10 @@ Controls how mode labels are remapped and filtered before training.
 | `rail_stop_radius_m` | int | `50` | Search radius for rail stops (route type 2) |
 | `tram_stop_radius_m` | int | `50` | Search radius for tram stops (route type 0) |
 | `bus_seq_radius_m` | int | `30` | Tighter radius for bus route sequence feature |
+| `dwell_features` | bool | `False` | Add the bus-stop dwell features (`DWELL_*`, see [features.md](features.md#bus-stop-dwell-features)) |
+| `dwell_speed_ms` | float | `1.0` | Points slower than this count as stopped |
+| `dwell_min_s` | float | `10.0` | A stop event must last at least this long (seconds) |
+| `dwell_bus_radius_m` | float | `30.0` | A stop event counts as at a bus stop if a bus stop is within this distance |
 | `stop_quantiles` | tuple[int] | `(5, 10, 15, ..., 95)` | Percentile levels for stop distance distributions |
 
 The per-mode radii were empirically optimized. Metro uses a wider radius (750m) because metro stations have larger catchment areas and fewer stations. Rail and tram use tight radii (50m) because the DURATION feature (time spent near stops) dominates at close range.
@@ -131,4 +174,4 @@ The hierarchical model separates the classification into: Stage 1 (non-motorized
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `n_jobs` | int | `1` | Number of parallel workers. `1` = single-process. `-1` = all CPU cores. Affects BallTree queries, segmentation, and feature selection. |
+| `n_jobs` | int | `1` | Number of parallel workers. `1` = single-process. `-1` = all CPU cores. Affects GTFS stop queries, bus route sequence, OSM route matching and route signals, trip statistics, percentile maps, segmentation, and feature selection. Output is identical to a single-process run. |

@@ -62,7 +62,6 @@ probas = model.predict_proba(gps_df, segment=True)
 | `latitude`  | float    | WGS84 latitude                    |
 | `longitude` | float    | WGS84 longitude                   |
 | `timestamp` | datetime | Point timestamp                   |
-| `speed_kmh` | float    | (Optional) GPS-reported speed     |
 
 ### Trips DataFrame (training only)
 
@@ -92,19 +91,19 @@ Both GTFS and OSM data are optional. Without them, the model uses only motion fe
 The pipeline extracts four groups of features:
 
 1. **Motion features** — speed, acceleration, jerk, bearing change, bearing rate (point-level, aggregated to trip/segment as mean, median, std, percentiles)
-2. **Stop proximity** — distance and time near transit stops per mode (bus, metro, rail, tram), bus route sequence detection, endpoint distance to stations
+2. **Stop proximity** — distance and time near transit stops per mode (bus, metro, rail, tram), bus route sequence detection, endpoint distance to stations, optional bus-stop dwell (`dwell_features=True`)
 3. **Route matching** — percentage of GPS points near OSM routes (bus, tram, train, subway, cycling, walking)
 4. **Temporal** — time-of-day and day-of-week (cyclical encoding)
 
 ## Pipeline Overview
 
-The pipeline has two modes: **single-modal** (one mode per trip) and **multi-modal** (mode changes within a trip). Both share the same feature extraction — the difference is the unit of analysis.
+The pipeline has two modes: **single-modal** (one mode per trip) and **multi-modal** (mode changes within a trip). Both share the same preprocessing and feature extraction — the difference is the unit of analysis. By default, training and prediction prepare GPS identically: speed computed from coordinates, the same label-free cleaning, and no filter that uses labels or runs only in prediction.
 
 **Training** uses single-modal trips (one known mode label per trip) to learn the classifier and feature selection:
 
 ```
 GPS points + mode labels
-  → preprocess (clean coords, filter outliers, drop bad trips)
+  → preprocess (clean coords, label-free cleaning, drop short trips)
   → point-level motion features (speed, acc, jerk, bearing)
   → aggregate per trip: statistics, percentiles, stop proximity, route matching
   → JS divergence selects best percentile per feature
@@ -115,7 +114,7 @@ GPS points + mode labels
 
 ```
 GPS points
-  → preprocess (clean coords, split at gaps, filter outlier points)
+  → preprocess (same as training)
   → point-level motion features
   → PELT segmentation: change-point detection on speed + route signals
   → aggregate per segment: statistics, percentiles, stop proximity, route matching
@@ -137,6 +136,7 @@ ModeDetectConfig(
     min_gps_points=10,
     min_trip_duration_s=180,
     gap_threshold_s=300,
+    clean_gps=True,            # default: label-free cleaning, same in fit() and predict()
 
     # Classification
     class_weight="balanced",
@@ -145,11 +145,13 @@ ModeDetectConfig(
     hierarchical=False,
 
     # Performance
-    n_jobs=4,
+    n_jobs=4,                  # -1 = all cores; output identical to n_jobs=1
 )
 ```
 
 See [docs/configuration.md](docs/configuration.md) for the full parameter reference.
+
+**Upgrading from 0.1:** version 0.2.0 changed the GPS preparation defaults (see [CHANGELOG.md](CHANGELOG.md)). Saved models keep their old behaviour; to retrain with it, see [Defaults before 0.2.0](docs/configuration.md#defaults-before-020).
 
 ## Examples
 
