@@ -1025,7 +1025,8 @@ class ModeDetector:
         y = self._encoder.fit_transform(merged[mode_col].values)
 
         # Feature matrix
-        exclude = {"trip_key", mode_col, "segment", "main_mode", cfg.col_main_mode, cfg.col_trip_key}
+        exclude = {"trip_key", mode_col, "segment", "main_mode", cfg.col_main_mode, cfg.col_trip_key,
+                   *cfg.exclude_features}
         feature_cols = [c for c in merged.columns if c not in exclude]
 
         # XGBoost params
@@ -1121,7 +1122,8 @@ class ModeDetector:
         mode_col = cfg.col_main_mode
         merged = merged.dropna(subset=[mode_col])
 
-        exclude = {"trip_key", mode_col, "segment", "main_mode", cfg.col_main_mode, cfg.col_trip_key}
+        exclude = {"trip_key", mode_col, "segment", "main_mode", cfg.col_main_mode, cfg.col_trip_key,
+                   *cfg.exclude_features}
         all_feature_cols = [c for c in merged.columns if c not in exclude]
         movement_cols = [c for c in all_feature_cols if not is_proximity_feature(c)]
 

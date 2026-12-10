@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+### Added
+
+- `exclude_features`: feature columns to leave out of training. Used for a NetMob25 model without the tram endpoint distances: with or without the 2 km cap, these encode where in Paris a trip is, and in Copenhagen they push walks towards bike.
+
 ## 0.3.0
 
 Models trained with 0.3.0 differ from earlier ones in the endpoint features, so retrain to use the cap. Bundles saved before 0.3.0 load with `endpoint_dist_cap_m=None` and predict as before.

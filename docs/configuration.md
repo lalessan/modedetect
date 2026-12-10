@@ -111,6 +111,7 @@ Model bundles saved before 0.2.0 do not contain these fields. `ModeDetector.load
 | `rail_stop_radius_m` | int | `50` | Search radius for rail stops (route type 2) |
 | `tram_stop_radius_m` | int | `50` | Search radius for tram stops (route type 0) |
 | `bus_seq_radius_m` | int | `30` | Tighter radius for bus route sequence feature |
+| `exclude_features` | list[str] | `[]` | Feature columns left out of training (exact names), e.g. `["TRAM_DIST_START_M", "TRAM_DIST_END_M", "TRAM_DIST_EP_MAX_M"]`. |
 | `endpoint_dist_cap_m` | float \| None | `2000.0` | Metro/train/tram endpoint distances are clipped here, and a rail type missing from the feed gets this value. `None` leaves them uncapped (before 0.3.0). |
 | `dwell_features` | bool | `False` | Add the bus-stop dwell features (`DWELL_*`, see [features.md](features.md#bus-stop-dwell-features)) |
 | `dwell_speed_ms` | float | `1.0` | Points slower than this count as stopped |

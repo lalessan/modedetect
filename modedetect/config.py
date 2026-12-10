@@ -131,6 +131,7 @@ class ModeDetectConfig:
     speed_only_segmentation: bool = False  # True = skip route signals in PELT (much faster)
 
     # ── XGBoost classifier ────────────────────────────────────────────
+    exclude_features: list[str] = field(default_factory=list)  # columns left out of training
     xgb_params: dict | None = None  # extra kwargs passed to XGBClassifier
     feature_selection: bool = False  # forward feature selection before training
     class_weight: str | None = "balanced"  # "balanced" = inverse freq, None = uniform
