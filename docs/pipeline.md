@@ -85,8 +85,8 @@ For multi-modal prediction (`predict(gps_df, segment=True)`), segmentation happe
                               │
                               ▼
   6. Post-processing
-     Endpoint constraints, CAR→BUS reclassification,
-     sandwich repair, merge adjacent same-mode segments
+     (optional) Endpoint constraints, sandwich repair,
+     merge adjacent same-mode segments
 ```
 
 ## Step-by-Step
@@ -320,16 +320,11 @@ Applied after classification when `config.postprocess_enabled=True`.
 
 **Rule 0 — Endpoint constraint:** SUBWAY, TRAIN, and TRAM segments whose start or end is more than 300m from the nearest station are reassigned to the next-best class (from the probability matrix). If no probability matrix is available, falls back to WALKING.
 
-**Rule 1 — CAR → BUS reclassification:** CAR segments with strong bus evidence are reclassified as BUS. Evidence thresholds:
-- `BUS_SEQ_STOPS ≥ 4` (strong evidence alone), or
-- `bus_match_pct ≥ 0.3` and `BUS_SEQ_STOPS ≥ 3`, or
-- `bus_match_pct ≥ 0.4` and `DURATION_BUS ≥ 60`
+**Rule 1 — Sandwich repair:** BUS-CAR-BUS patterns where the middle CAR segment is short (<50 GPS points or <120 seconds) and has some bus signal (any OSM match or bus stop sequence) → middle segment becomes BUS.
 
-Skipped if `SPEED_AVG > 25 m/s` (too fast for a bus).
+**Rule 2 — Merge adjacent segments:** after reclassification, consecutive segments with the same predicted mode are merged and renumbered.
 
-**Rule 2 — Sandwich repair:** BUS-CAR-BUS patterns where the middle CAR segment is short (<50 GPS points or <120 seconds) and has some bus signal (any OSM match or bus stop sequence) → middle segment becomes BUS.
-
-**Rule 3 — Merge adjacent segments:** after reclassification, consecutive segments with the same predicted mode are merged and renumbered.
+The rules are heuristics from the original pipeline and are off by default. On NetMob25 (held-out people), the endpoint rule lowered multi-modal exact match (ignoring walking) from 0.28 to 0.17: it moved many TRAIN segments to CAR or WALKING, probably because underground rail loses GPS near stations. A CAR → BUS rule (bus stop sequence or OSM bus route evidence) was removed in 0.2.1: it relabelled car segments as bus in about 7,000 car trips, for about 330 correct changes, because cars drive along bus lines.
 
 ## Parallelism
 

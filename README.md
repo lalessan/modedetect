@@ -119,7 +119,7 @@ GPS points
   → PELT segmentation: change-point detection on speed + route signals
   → aggregate per segment: statistics, percentiles, stop proximity, route matching
   → classify each segment with the trained XGBoost model
-  → post-processing: endpoint constraints, CAR→BUS reclassification, sandwich repair
+  → optional post-processing: endpoint constraints, sandwich repair, merge same-mode segments
 ```
 
 ## Configuration

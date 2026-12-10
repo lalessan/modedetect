@@ -160,7 +160,7 @@ Controls the change-point detection algorithm used for multi-modal trip segmenta
 |-----------|------|---------|-------------|
 | `postprocess_enabled` | bool | `False` | Apply heuristic post-processing rules after classification |
 
-When enabled, applies: (1) endpoint constraints for SUBWAY/TRAIN/TRAM (must start and end within 300m of a station), (2) CAR → BUS reclassification based on bus route evidence, (3) BUS-CAR-BUS sandwich repair, (4) merging of adjacent same-mode segments.
+When enabled, applies: (1) endpoint constraints for SUBWAY/TRAIN/TRAM (must start and end within 300m of a station), (2) BUS-CAR-BUS sandwich repair, (3) merging of adjacent same-mode segments. See [pipeline.md](pipeline.md#step-7-post-processing-multi-modal-prediction-only); on NetMob25 these rules lowered accuracy.
 
 ## Model Architecture
 

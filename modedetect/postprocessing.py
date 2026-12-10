@@ -1,7 +1,11 @@
 """Post-processing heuristics for segment-level predictions.
 
-Applied after XGBoost classification to fix common confusions,
-particularly BUS segments misclassified as CAR.
+Applied after XGBoost classification: station endpoint constraint for rail
+modes, BUS-CAR-BUS sandwich repair, and merging of adjacent same-mode segments.
+
+A former CAR -> BUS rule (bus stop sequence / OSM bus route evidence) was
+removed in 0.2.1: on NetMob25 it relabelled car segments as bus in ~7,000 car
+trips for ~330 correct changes, because cars drive along bus lines.
 """
 
 from __future__ import annotations
@@ -88,9 +92,7 @@ def postprocess_segments(
 
     # Merge features needed for heuristics
     feat_cols = []
-    for col in ["bus_match_pct", "BUS_SEQ_STOPS", "BUS_SEQ_ROUTES",
-                 "DURATION_BUS", "MIN_DIST_BUS", "SPEED_AVG", "GPS_POINTS",
-                 "TOTAL_TIME",
+    for col in ["bus_match_pct", "BUS_SEQ_STOPS", "GPS_POINTS", "TOTAL_TIME",
                  "METRO_DIST_EP_MAX_M", "TRAIN_DIST_EP_MAX_M", "TRAM_DIST_EP_MAX_M"]:
         if col in features_df.columns:
             feat_cols.append(col)
@@ -136,33 +138,8 @@ def postprocess_segments(
     if n_rule0 > 0:
         logger.info("Post-processing rule 0 (endpoint constraint): %d segments overridden", n_rule0)
 
-    # ── Rule 1: CAR → BUS based on bus route evidence ────────────────
-    car_mask = df["predicted_mode"] == "CAR"
-    speed_ok = True  # default if no speed column
-    if "SPEED_AVG" in df.columns:
-        speed_ok = df["SPEED_AVG"] <= 25.0  # buses don't go > 90 km/h
-
-    bus_evidence = np.zeros(len(df), dtype=bool)
-
-    # Strong evidence: many stops from same bus route
-    if "BUS_SEQ_STOPS" in df.columns:
-        bus_evidence |= (df["BUS_SEQ_STOPS"] >= 4)
-
-    # Combined evidence: OSM route match + bus stop sequence
-    if "bus_match_pct" in df.columns and "BUS_SEQ_STOPS" in df.columns:
-        bus_evidence |= (df["bus_match_pct"] >= 0.3) & (df["BUS_SEQ_STOPS"] >= 3)
-
-    # Combined evidence: OSM route match + time near bus stops
-    if "bus_match_pct" in df.columns and "DURATION_BUS" in df.columns:
-        bus_evidence |= (df["bus_match_pct"] >= 0.4) & (df["DURATION_BUS"] >= 60)
-
-    reclassify_mask = car_mask & bus_evidence & speed_ok
-    n_rule1 = reclassify_mask.sum()
-    df.loc[reclassify_mask, "predicted_mode"] = "BUS"
-    n_reclassified += n_rule1
-
-    # ── Rule 2: Sandwich repair (BUS-CAR-BUS → BUS-BUS-BUS) ─────────
-    n_rule2 = 0
+    # ── Rule 1: Sandwich repair (BUS-CAR-BUS → BUS-BUS-BUS) ─────────
+    n_rule1 = 0
     for trip_key, trip_df in df.groupby("trip_key", sort=False):
         if len(trip_df) < 3:
             continue
@@ -188,11 +165,11 @@ def postprocess_segments(
                 if has_bus_signal:
                     df.loc[idx, "predicted_mode"] = "BUS"
                     modes[j] = "BUS"
-                    n_rule2 += 1
+                    n_rule1 += 1
 
-    n_reclassified += n_rule2
+    n_reclassified += n_rule1
 
-    # ── Rule 3: Merge adjacent same-mode segments ────────────────────
+    # ── Rule 2: Merge adjacent same-mode segments ────────────────────
     result = df[["trip_key", "segment", "predicted_mode"]].copy()
     new_segments = []
     for trip_key, trip_df in result.groupby("trip_key", sort=False):
@@ -207,7 +184,7 @@ def postprocess_segments(
     result["segment"] = new_segments
 
     if n_reclassified > 0:
-        logger.info("Post-processing: %d segments reclassified (rule1=%d, rule2=%d)",
-                     n_reclassified, n_rule1, n_rule2)
+        logger.info("Post-processing: %d segments reclassified (endpoint=%d, sandwich=%d)",
+                     n_reclassified, n_rule0, n_rule1)
 
     return result

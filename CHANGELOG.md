@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+### Removed
+
+- The CAR → BUS post-processing rule (`postprocess_enabled=True`). On NetMob25 it relabelled car segments as bus in about 7,000 car trips, for about 330 correct changes: cars drive along bus lines, so they pass enough consecutive stops of one line. Post-processing now has the endpoint constraint, the BUS-CAR-BUS sandwich repair and the merge of same-mode segments.
+
 ## 0.2.0
 
 Training and prediction now prepare GPS data the same way. Before, the two differed in their speed source and in filters that ran on only one side. On NetMob25 (held-out people), this raised macro F1 from 0.67 to 0.79 and metro recall from 0.27 to 0.71.
