@@ -101,6 +101,11 @@ class ModeDetectConfig:
     rail_stop_radius_m: int = 50         # rail(2) — DURATION dominates at 50m
     tram_stop_radius_m: int = 50         # tram(0) — DURATION dominates at 50m
     bus_seq_radius_m: int = 30           # tighter radius for bus route sequence feature
+    # Stop events at bus stops (DWELL_* features; off = unchanged feature set)
+    dwell_features: bool = False
+    dwell_speed_ms: float = 1.0          # "stopped" below this speed (as STOP_FRACTION)
+    dwell_min_s: float = 10.0            # minimum stop duration
+    dwell_bus_radius_m: float = 30.0     # stop event within this distance of a bus stop
     stop_quantiles: tuple[int, ...] = field(default_factory=_default_stop_quantiles)
 
     # ── Route matching (OSM) ──────────────────────────────────────────
@@ -151,7 +156,7 @@ def is_proximity_feature(col: str) -> bool:
     PROXIMITY_PREFIXES = (
         "STOPS_NUM_", "STOPS_MINDIST_", "STOPS_CLOSEST_",
         "MIN_DIST_", "DURATION_TRAM", "DURATION_METRO", "DURATION_RAIL", "DURATION_BUS",
-        "BUS_SEQ_",
+        "BUS_SEQ_", "DWELL_",
         "METRO_DIST_", "TRAIN_DIST_", "TRAM_DIST_",
     )
     return col in PROXIMITY_EXACT or any(col.startswith(p) for p in PROXIMITY_PREFIXES)

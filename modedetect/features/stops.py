@@ -555,9 +555,81 @@ def compute_stop_features(
                 for q in quantiles:
                     basic[f"STOPS_CLOSEST_{mode_name.upper()}_P{q}"] = np.nan
 
+    if getattr(config, "dwell_features", False):
+        bus_dist = mode_min_dist[3] if has_route_type else np.full(n_points, np.nan)
+        dwell = compute_dwell_features(gps_df, bus_dist, agg_df[gb_cols], timestamps, config)
+        dwell = dwell.rename(columns={"_key": "trip_key", "_seg": "segment"})
+        basic = basic.merge(dwell, on=merge_cols, how="left")
+
     logger.info("Stop feature aggregation complete: %d trips, %d columns",
                 len(basic), len(basic.columns))
     return basic
+
+
+def compute_dwell_features(
+    gps_df: pd.DataFrame,
+    bus_stop_dist_m: np.ndarray,
+    group_keys: pd.DataFrame,
+    timestamps: np.ndarray,
+    config: ModeDetectConfig,
+) -> pd.DataFrame:
+    """Where the trip stops: at bus stops (bus) or elsewhere (car at lights, etc.).
+
+    A stop event is a run of consecutive points with speed < dwell_speed_ms
+    lasting at least dwell_min_s (measured from the last moving point). It is
+    "at a bus stop" if any of its points is within dwell_bus_radius_m of one.
+    Rows must be ordered by group then time (as everywhere in the pipeline).
+
+    Returns one row per group (columns of ``group_keys``) with:
+
+    - ``DWELL_PER_KM``: stop events per km travelled
+    - ``DWELL_BUS_PER_KM``: stop events at bus stops per km
+    - ``DWELL_BUS_FRAC``: share of stop events at bus stops (NaN without events)
+    """
+    gb_cols = list(group_keys.columns)
+    gid = group_keys.groupby(gb_cols, sort=False, observed=True).ngroup().to_numpy()
+    n_groups = int(gid.max()) + 1 if len(gid) else 0
+    out = group_keys.drop_duplicates().reset_index(drop=True)
+    if n_groups == 0 or "speed_ms" not in gps_df.columns:
+        for c in ("DWELL_PER_KM", "DWELL_BUS_PER_KM", "DWELL_BUS_FRAC"):
+            out[c] = np.nan
+        return out
+
+    t = timestamps.astype("datetime64[ns]").astype("int64") / 1e9
+    speed = pd.to_numeric(gps_df["speed_ms"], errors="coerce").to_numpy()
+    stopped = np.nan_to_num(speed, nan=np.inf) < config.dwell_speed_ms
+    new_group = np.r_[True, gid[1:] != gid[:-1]]
+    start = stopped & (new_group | ~np.r_[False, stopped[:-1]])
+
+    idx = np.flatnonzero(stopped)
+    if len(idx):
+        ev = (np.cumsum(start) - 1)[idx]
+        ev_start = np.r_[True, ev[1:] != ev[:-1]]
+        first = idx[ev_start]
+        last = idx[np.r_[ev[1:] != ev[:-1], True]]
+        pos = np.flatnonzero(ev_start)
+        near = np.fmin.reduceat(np.nan_to_num(bus_stop_dist_m[idx], nan=np.inf), pos)
+        has_prev = (first > 0) & (gid[np.maximum(first - 1, 0)] == gid[first])
+        t_from = np.where(has_prev, t[np.maximum(first - 1, 0)], t[first])
+        valid = (t[last] - t_from) >= config.dwell_min_s
+        at_bus = valid & (near <= config.dwell_bus_radius_m)
+        n_events = np.bincount(gid[first][valid], minlength=n_groups)
+        n_bus = np.bincount(gid[first][at_bus], minlength=n_groups)
+    else:
+        n_events = n_bus = np.zeros(n_groups)
+
+    if "dist_bp_wgs84" in gps_df.columns:
+        step = np.nan_to_num(pd.to_numeric(gps_df["dist_bp_wgs84"], errors="coerce").to_numpy())
+        km = np.bincount(gid, weights=step, minlength=n_groups) / 1000.0
+    else:
+        km = np.full(n_groups, np.nan)
+    km = np.where(km >= 0.1, km, np.nan)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        out["DWELL_PER_KM"] = n_events / km
+        out["DWELL_BUS_PER_KM"] = n_bus / km
+        out["DWELL_BUS_FRAC"] = np.where(n_events > 0, n_bus / np.maximum(n_events, 1), np.nan)
+    return out
 
 
 # ── Bus route sequence features ──────────────────────────────────────
