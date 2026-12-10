@@ -104,13 +104,14 @@ Model bundles saved before 0.2.0 do not contain these fields. `ModeDetector.load
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `gtfs_dir` | Path \| None | `None` | Directory containing GTFS `.zip` files. `None` skips stop features. |
+| `gtfs_dir` | Path \| None | `None` | Directory containing GTFS `.zip` files. `None` skips stop features. In prediction it can also be a folder of feeds by period with a `manifest.json` (the layout of `modedetect.data.download_gtfs`); each trip then uses the feed of its start month (see `modedetect.gtfs_periods`). |
 | `stop_search_radius_m` | int | `250` | Default/fallback radius for overall stop count |
 | `bus_stop_radius_m` | int | `250` | Search radius for bus stops (route type 3) |
 | `metro_stop_radius_m` | int | `750` | Search radius for metro stops (route type 1) |
 | `rail_stop_radius_m` | int | `50` | Search radius for rail stops (route type 2) |
 | `tram_stop_radius_m` | int | `50` | Search radius for tram stops (route type 0) |
 | `bus_seq_radius_m` | int | `30` | Tighter radius for bus route sequence feature |
+| `endpoint_dist_cap_m` | float \| None | `2000.0` | Metro/train/tram endpoint distances are clipped here, and a rail type missing from the feed gets this value. `None` leaves them uncapped (before 0.3.0). |
 | `dwell_features` | bool | `False` | Add the bus-stop dwell features (`DWELL_*`, see [features.md](features.md#bus-stop-dwell-features)) |
 | `dwell_speed_ms` | float | `1.0` | Points slower than this count as stopped |
 | `dwell_min_s` | float | `10.0` | A stop event must last at least this long (seconds) |

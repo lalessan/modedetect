@@ -178,6 +178,10 @@ class ModeDetector:
         """
         cfg = self.config
         validate_fit_inputs(gps_df, trips_df, cfg)
+        from .gtfs_periods import is_period_dir
+        if is_period_dir(cfg.gtfs_dir):
+            raise ValueError(f"fit() needs a single GTFS feed; {cfg.gtfs_dir} holds feeds by period "
+                             "(manifest.json), which only predict() supports.")
 
         ckpt = Path(checkpoint_dir) if checkpoint_dir else None
         self._ckpt_dir = ckpt
@@ -349,6 +353,8 @@ class ModeDetector:
                 logger.info("No GTFS configured — skipping metro endpoint features.")
         else:
             logger.info("Loaded metro endpoint features from checkpoint.")
+            from .features.stops import cap_endpoint_features
+            metro_ep_features = cap_endpoint_features(metro_ep_features, cfg)
 
         # ── Step 3b: Bus route sequence features ────────────────────────
         bus_seq_features = self._ckpt_load(ckpt, "03b_bus_seq_features.parquet")
@@ -763,6 +769,48 @@ class ModeDetector:
     # ── Internal: feature extraction ──────────────────────────────────
 
     def _extract_trip_features(self, gps: pd.DataFrame, cfg: ModeDetectConfig) -> pd.DataFrame:
+        """Trip-level features (with each trip's GTFS feed if gtfs_dir holds feeds by period)."""
+        return self._per_gtfs_period(gps, cfg, self._extract_trip_features_single)
+
+    def _extract_segmented_features(self, gps: pd.DataFrame, cfg: ModeDetectConfig) -> pd.DataFrame:
+        """Segment each trip, then extract per-segment features (GTFS by period as above)."""
+        return self._per_gtfs_period(gps, cfg, self._extract_segmented_features_single, segmented=True)
+
+    def _per_gtfs_period(self, gps: pd.DataFrame, cfg: ModeDetectConfig, extract, segmented: bool = False):
+        """Run extract once per GTFS period, with that period's stops loaded.
+
+        With a single GTFS folder (or none) this is just ``extract(gps, cfg)``.
+        """
+        from .gtfs_periods import is_period_dir, trip_periods
+
+        if not is_period_dir(cfg.gtfs_dir):
+            return extract(gps, cfg)
+        folder_of = trip_periods(gps, cfg.gtfs_dir, cfg.col_trip_key, cfg.col_timestamp)
+        trip_folder = gps[cfg.col_trip_key].map(folder_of).map(str).to_numpy()
+        saved = (self._stop_tree, self._stop_df)
+        feats, seg = [], []
+        try:
+            for folder, part in gps.groupby(trip_folder, sort=True):
+                self._stop_tree, self._stop_df = self._period_stops(Path(folder))
+                logger.info("GTFS %s: %d trips", Path(folder).name, part[cfg.col_trip_key].nunique())
+                feats.append(extract(part, cfg))
+                if segmented:
+                    seg.append(self._last_segmented_gps)
+        finally:
+            self._stop_tree, self._stop_df = saved
+        if segmented:
+            self._last_segmented_gps = pd.concat(seg, ignore_index=True)
+        return pd.concat(feats, ignore_index=True)
+
+    def _period_stops(self, folder: Path):
+        """Stop BallTree and table of one period's feed (loaded once)."""
+        cache = self.__dict__.setdefault("_period_stop_cache", {})
+        if folder not in cache:
+            from .features.stops import build_stop_balltree, load_gtfs_stops
+            cache[folder] = build_stop_balltree(load_gtfs_stops(folder))
+        return cache[folder]
+
+    def _extract_trip_features_single(self, gps: pd.DataFrame, cfg: ModeDetectConfig) -> pd.DataFrame:
         """Extract and merge all trip-level features."""
         stats = compute_trip_statistics(gps, cfg)
         pct_map = compute_percentile_map(gps, cfg)
@@ -793,7 +841,7 @@ class ModeDetector:
                                     bus_seq_features=bus_seq_features,
                                     metro_ep_features=metro_ep_features)
 
-    def _extract_segmented_features(self, gps: pd.DataFrame, cfg: ModeDetectConfig) -> pd.DataFrame:
+    def _extract_segmented_features_single(self, gps: pd.DataFrame, cfg: ModeDetectConfig) -> pd.DataFrame:
         """Segment each trip, then extract per-segment features."""
         # Only load BallTrees if binary route signals aren't already in the data
         rsig_cols = [c for c in gps.columns if c.startswith("_rsig_")]

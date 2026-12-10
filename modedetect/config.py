@@ -95,6 +95,9 @@ class ModeDetectConfig:
     percentile_levels: tuple[int, ...] = field(default_factory=_default_percentile_levels)
 
     # ── Stop proximity (GTFS) ─────────────────────────────────────────
+    # A folder of GTFS zips, or (predict only) a folder of feeds by period with
+    # the manifest.json of modedetect.data.download_gtfs: each trip then uses
+    # the feed of its start month (see modedetect.gtfs_periods).
     gtfs_dir: Path | None = None
     stop_search_radius_m: int = 250      # default / fallback for overall stats (student used 250m)
     # Per-mode radii (empirically optimized via test_stop_radii.py):
@@ -103,6 +106,9 @@ class ModeDetectConfig:
     rail_stop_radius_m: int = 50         # rail(2) — DURATION dominates at 50m
     tram_stop_radius_m: int = 50         # tram(0) — DURATION dominates at 50m
     bus_seq_radius_m: int = 30           # tighter radius for bus route sequence feature
+    # Metro/train/tram endpoint distances (start, end, max) are clipped here; a rail
+    # type the feed lacks gets this value. None = uncapped (before 0.3.0).
+    endpoint_dist_cap_m: float | None = 2000.0
     # Stop events at bus stops (DWELL_* features; off = unchanged feature set)
     dwell_features: bool = False
     dwell_speed_ms: float = 1.0          # "stopped" below this speed (as STOP_FRACTION)
@@ -152,6 +158,7 @@ LEGACY_DEFAULTS = {
     "predict_split_gaps": True,
     "predict_speed_ceiling": True,
     "clean_gps": False,
+    "endpoint_dist_cap_m": None,
 }
 
 

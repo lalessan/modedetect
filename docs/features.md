@@ -147,7 +147,7 @@ Only with `dwell_features=True` (off by default). A stop event is a run of conse
 | `{MODE}_DIST_END_M` | `TRAIN_DIST_END_M` | Distance from trip end to nearest train station |
 | `{MODE}_DIST_EP_MAX_M` | `TRAM_DIST_EP_MAX_M` | max(start, end) — used by endpoint constraints |
 
-Computed for METRO, TRAIN, and TRAM.
+Computed for METRO, TRAIN, and TRAM. The distances are clipped at `endpoint_dist_cap_m` (default 2,000 m). A rail type the GTFS feed lacks gets the cap, meaning "no station near". Beyond a few km, the exact distance only says where in the training city a trip is. In Paris, for example, the distance to the nearest tram stop separates the inner ring from the outer suburbs, and that does not transfer to other cities. Models saved before 0.3.0 keep uncapped distances.
 
 ## 7. OSM Route Matching Features
 

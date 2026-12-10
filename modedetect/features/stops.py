@@ -978,7 +978,7 @@ def compute_metro_endpoint_features(
         )
         mode_stops = stops_df[mask]
         if mode_stops.empty:
-            continue
+            continue   # filled with the cap below (if set)
 
         mode_rad = np.radians(mode_stops[["stop_lat", "stop_lon"]].values)
         mode_tree = BallTree(mode_rad, metric="haversine")
@@ -996,7 +996,7 @@ def compute_metro_endpoint_features(
 
         logger.info("Computing %s endpoint features (%d stops)...", prefix, len(mode_stops))
 
-    if n_features == 0:
+    if n_features == 0 and config.endpoint_dist_cap_m is None:
         logger.info("No rail stops found in GTFS — skipping endpoint features.")
         return None
 
@@ -1006,4 +1006,31 @@ def compute_metro_endpoint_features(
     if segment_col is not None and segment_col != "segment":
         result = result.rename(columns={segment_col: "segment"})
 
-    return result
+    return cap_endpoint_features(result, config)
+
+
+ENDPOINT_PREFIXES = ("METRO", "TRAIN", "TRAM")
+ENDPOINT_SUFFIXES = ("_DIST_START_M", "_DIST_END_M", "_DIST_EP_MAX_M")
+
+
+def cap_endpoint_features(df: pd.DataFrame | None, config: "ModeDetectConfig") -> pd.DataFrame | None:
+    """Clip the endpoint distances at ``config.endpoint_dist_cap_m``.
+
+    The features ask whether a trip starts and ends near a station. Beyond a
+    few km the exact distance only says where in the training city a trip is
+    (e.g. the Paris suburbs, far from any tram), which does not transfer to
+    other cities. A rail type the GTFS feed lacks gets the cap too: "no station
+    near" rather than the 0 ("at a station") a missing column is filled with.
+
+    Idempotent, so it can also be applied to features loaded from a checkpoint.
+    ``None`` (bundles saved before 0.3.0) leaves the features unchanged.
+    """
+    cap = config.endpoint_dist_cap_m
+    if df is None or cap is None:
+        return df
+    df = df.copy()
+    for prefix in ENDPOINT_PREFIXES:
+        for suffix in ENDPOINT_SUFFIXES:
+            col = prefix + suffix
+            df[col] = df[col].clip(upper=cap) if col in df.columns else float(cap)
+    return df
