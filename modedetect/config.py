@@ -46,7 +46,8 @@ class ModeDetectConfig:
     col_longitude: str = "longitude"
     col_timestamp: str = "timestamp"
     col_trip_key: str = "trip_key"
-    col_speed_kmh: str | None = "speed_kmh"   # None → compute from coords
+    col_speed_kmh: str | None = None          # None → compute from coords (default, any source);
+                                               # a column name uses that device-reported speed
     col_main_mode: str = "main_mode"           # only needed for fit()
 
     # ── Mode consolidation ────────────────────────────────────────────
@@ -67,14 +68,14 @@ class ModeDetectConfig:
     max_speed_ms: float | None = None
     #   False = skip fit()'s two label-based trip filters (per-mode p99 speed,
     #   non-walking stationary), so training trips are selected like predict() ones.
-    fit_label_filters: bool = True
+    fit_label_filters: bool = False
 
     # ── predict()-only preprocessing (fit() does neither) ─────────────
-    predict_split_gaps: bool = True       # split trips at gaps > gap_threshold_s
-    predict_speed_ceiling: bool = True    # drop points faster than the learned max speed
+    predict_split_gaps: bool = False      # split trips at gaps > gap_threshold_s
+    predict_speed_ceiling: bool = False   # drop points faster than the learned max speed
 
     # ── Label-free GPS cleaning (cleaning.py), same in fit() and predict() ─
-    clean_gps: bool = False
+    clean_gps: bool = True
     clean_zigzag_angle_deg: float | None = None    # e.g. 150 (Copenhagen interleaved streams); None = skip
     clean_zigzag_min_dist_m: float = 10.0
     clean_zigzag_max_passes: int = 10
@@ -82,7 +83,8 @@ class ModeDetectConfig:
     clean_spike_min_detour_m: float = 50.0
     clean_min_interval_s: float = 5.0              # 0 = no thinning
     clean_stationary_m: float = 150.0              # 0 = keep stationary trips
-    clean_max_jump_m: float | None = 2000.0
+    clean_max_jump_m: float | None = None          # e.g. 2000 for Google Timeline cell-tower jumps;
+                                                    # off: drops metro/rail trips with signal gaps
     clean_max_speed_kmh: float | None = 500.0      # checked on steps with dt >= 5 s
     clean_max_median_interval_s: float | None = 120.0
 
@@ -140,6 +142,17 @@ class ModeDetectConfig:
 
     # ── Parallelism ───────────────────────────────────────────────────
     n_jobs: int = 1  # 1 = single-process; -1 = all cores
+
+
+# Values used before 0.2.0 for settings whose default changed. Bundles saved
+# without a setting load it with its old value, so old models behave as before.
+LEGACY_DEFAULTS = {
+    "col_speed_kmh": "speed_kmh",
+    "fit_label_filters": True,
+    "predict_split_gaps": True,
+    "predict_speed_ceiling": True,
+    "clean_gps": False,
+}
 
 
 # ── Hierarchical mode groupings ──────────────────────────────────────

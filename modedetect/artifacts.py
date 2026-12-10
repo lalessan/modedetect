@@ -234,4 +234,9 @@ def _config_from_serializable(d: dict) -> ModeDetectConfig:
     valid_fields = {f.name for f in dataclasses.fields(ModeDetectConfig)}
     d = {k: v for k, v in d.items() if k in valid_fields}
 
+    # Bundles saved before a default changed keep their old behaviour
+    from .config import LEGACY_DEFAULTS
+    for key, value in LEGACY_DEFAULTS.items():
+        d.setdefault(key, value)
+
     return ModeDetectConfig(**d)
