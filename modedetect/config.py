@@ -71,7 +71,7 @@ class ModeDetectConfig:
 
     # ── Label-free GPS cleaning (cleaning.py), same in fit() and predict() ─
     clean_gps: bool = False
-    clean_zigzag_angle_deg: float | None = 150.0   # None = skip zigzag fix
+    clean_zigzag_angle_deg: float | None = None    # e.g. 150 (Copenhagen interleaved streams); None = skip
     clean_zigzag_min_dist_m: float = 10.0
     clean_zigzag_max_passes: int = 10
     clean_spike_detour_ratio: float | None = 2.5   # None = skip spike fix

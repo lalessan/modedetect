@@ -7,8 +7,9 @@ the data the model is later applied to. Nothing here uses mode labels.
 
 Steps, in order (each can be switched off through ModeDetectConfig):
 
-1. ``fix_zigzag``        remove a point when the path reverses direction
-                         (> clean_zigzag_angle_deg) with both legs > clean_zigzag_min_dist_m
+1. ``fix_zigzag``        (off by default; for Copenhagen's interleaved streams) remove a point
+                         when the path reverses direction (> clean_zigzag_angle_deg) with both
+                         legs > clean_zigzag_min_dist_m
 2. ``fix_spikes``        snap end-point spikes to their neighbour and move interior
                          spikes onto the time-weighted line between their neighbours
 3. ``thin_points``       keep one point every clean_min_interval_s seconds
