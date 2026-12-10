@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 from sklearn.neighbors import BallTree
 
-from .._parallel import query_radius_pairs
+from .._parallel import effective_jobs as _resolve_jobs, query_radius_pairs
 
 if TYPE_CHECKING:
     from ..config import ModeDetectConfig
@@ -222,6 +222,11 @@ def _query_balltree_parallel(
     from tqdm import tqdm
 
     n_points = len(gps_rad)
+    n_jobs = _resolve_jobs(n_jobs)
+    if n_jobs > 1:
+        # Enough chunks to keep every worker busy (500k-point chunks gave
+        # only n_points / 500k workers)
+        chunk_size = min(chunk_size, max(20_000, -(-n_points // (n_jobs * 4))))
     n_chunks = (n_points + chunk_size - 1) // chunk_size
 
     # Build chunk slices

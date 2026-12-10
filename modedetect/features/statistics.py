@@ -63,7 +63,9 @@ def compute_trip_statistics(
                              group_cols, config.n_jobs, replace(config, n_jobs=1),
                              trips_df, segment_col, desc="Trip statistics")
     if parts is not None:
-        return pd.concat(parts, ignore_index=True)
+        out = pd.concat(parts, ignore_index=True)
+        logger.info("Trip statistics: %d groups computed", len(out))
+        return out
 
     # Drop rows with NaN trip key
     gps_df = gps_df.dropna(subset=[key_col])

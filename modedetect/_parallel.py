@@ -121,7 +121,13 @@ def _group_chunk(task):
     s = _SHARED
     gid = s["gid"]
     sub = s["df"].loc[(gid >= lo) & (gid < hi)]
-    return s["func"](sub, *s["args"], **s["kwargs"])
+    # The per-chunk call would repeat the function's own INFO lines once per chunk
+    previous = logging.root.manager.disable
+    logging.disable(logging.INFO)
+    try:
+        return s["func"](sub, *s["args"], **s["kwargs"])
+    finally:
+        logging.disable(previous)
 
 
 def map_group_chunks(func: Callable, df: pd.DataFrame, group_cols: list[str], n_jobs: int,
