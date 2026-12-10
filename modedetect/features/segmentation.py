@@ -129,6 +129,8 @@ def _run_pelt(
     """Run PELT with adaptive sizing and penalty fallback."""
     import ruptures as rpt
 
+    if n_points < 4:  # too short to split (ruptures raises BadSegmentationParameters)
+        return [n_points]
     min_size = min(config.pelt_min_size, max(2, n_points // 2))
     jump = min(config.pelt_jump, max(1, n_points // 5))
 

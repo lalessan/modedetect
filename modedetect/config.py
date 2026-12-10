@@ -57,7 +57,7 @@ class ModeDetectConfig:
     min_gps_points: int = 10
     min_trip_duration_s: int = 180
     max_range_threshold_m: float = 150.0  # non-walking trips whose GPS never goes further than this from centroid are dropped
-    gap_threshold_s: float = 300.0  # gaps > this → split (predict) or drop (fit)
+    gap_threshold_s: float = 300.0  # gaps > this → split into sub-trips (predict); only logged in fit
 
     # ── Speed outlier filtering ───────────────────────────────────────
     #   During fit(): per-mode 99th percentile thresholds are computed
@@ -68,6 +68,10 @@ class ModeDetectConfig:
     #   False = skip fit()'s two label-based trip filters (per-mode p99 speed,
     #   non-walking stationary), so training trips are selected like predict() ones.
     fit_label_filters: bool = True
+
+    # ── predict()-only preprocessing (fit() does neither) ─────────────
+    predict_split_gaps: bool = True       # split trips at gaps > gap_threshold_s
+    predict_speed_ceiling: bool = True    # drop points faster than the learned max speed
 
     # ── Label-free GPS cleaning (cleaning.py), same in fit() and predict() ─
     clean_gps: bool = False

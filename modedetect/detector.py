@@ -700,7 +700,8 @@ class ModeDetector:
 
         # Split at gaps (prediction mode)
         gaps = warn_temporal_gaps(gps, cfg)
-        gps = split_trips_at_gaps(gps, gaps, cfg)
+        if cfg.predict_split_gaps:
+            gps = split_trips_at_gaps(gps, gaps, cfg)
         gps = drop_short_trips(gps, cfg.min_gps_points, cfg)
         gps = drop_brief_trips(gps, cfg.min_trip_duration_s, cfg)
 
@@ -709,7 +710,7 @@ class ModeDetector:
 
         # Speed outlier removal (prediction: remove individual points)
         max_speed = cfg.max_speed_ms or self._max_speed_ms
-        if max_speed is not None:
+        if max_speed is not None and cfg.predict_speed_ceiling:
             n_before = len(gps)
             raw_cols = list(gps_df.columns.intersection(gps.columns))
             gps = filter_speed_outliers_predict(gps, max_speed, cfg)
@@ -717,7 +718,10 @@ class ModeDetector:
                 # The filter overwrites speed_ms with coordinate speed and leaves
                 # acceleration/jerk/bearing from the removed points: recompute
                 # every motion feature from the remaining points, as in fit().
-                gps = extract_point_features(gps[raw_cols], cfg)
+                # Removing points can leave trips too short to use: drop them.
+                gps = drop_short_trips(gps[raw_cols], cfg.min_gps_points, cfg)
+                gps = drop_brief_trips(gps, cfg.min_trip_duration_s, cfg)
+                gps = extract_point_features(gps, cfg)
 
         return gps
 
