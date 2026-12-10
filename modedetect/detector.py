@@ -29,6 +29,7 @@ import concurrent.futures as _cf
 import pickle as _pickle
 
 from . import artifacts
+from .cleaning import clean_gps
 from .config import ModeDetectConfig
 from .features import routes as feat_routes
 from .features import segmentation as feat_seg
@@ -208,6 +209,8 @@ class ModeDetector:
         gps = self._ckpt_load(ckpt, "01_gps_motion.parquet")
         if gps is None:
             gps = remove_invalid_coordinates(gps_df, cfg)
+            if cfg.clean_gps:
+                gps = clean_gps(gps, cfg)
             gaps = warn_temporal_gaps(gps, cfg)
             # Do NOT drop trips with gaps — the student never does this.
             # extract_point_features() already handles gaps by segmenting
@@ -228,15 +231,14 @@ class ModeDetector:
             )
             self._max_speed_ms = max(self._speed_thresholds.values()) if self._speed_thresholds else None
 
-            gps = filter_speed_outliers_fit(
-                gps.rename(columns={"_mode_tmp": cfg.col_main_mode}),
-                self._speed_thresholds, cfg,
-            )
+            gps = gps.rename(columns={"_mode_tmp": cfg.col_main_mode})
+            if cfg.fit_label_filters:
+                gps = filter_speed_outliers_fit(gps, self._speed_thresholds, cfg)
 
             # Stationary trip filter: drop non-walking trips whose GPS
             # never goes further than max_range_threshold_m from centroid
             # (e.g. parked cars with GPS drift).
-            if cfg.max_range_threshold_m > 0:
+            if cfg.fit_label_filters and cfg.max_range_threshold_m > 0:
                 from ._geo import haversine_m as _hav
 
                 centroids = gps.groupby(cfg.col_trip_key)[[cfg.col_latitude, cfg.col_longitude]].mean()
@@ -693,6 +695,8 @@ class ModeDetector:
         """Clean and prepare GPS data for prediction."""
         cfg = self.config
         gps = remove_invalid_coordinates(gps_df, cfg)
+        if cfg.clean_gps:
+            gps = clean_gps(gps, cfg)
 
         # Split at gaps (prediction mode)
         gaps = warn_temporal_gaps(gps, cfg)
@@ -706,7 +710,14 @@ class ModeDetector:
         # Speed outlier removal (prediction: remove individual points)
         max_speed = cfg.max_speed_ms or self._max_speed_ms
         if max_speed is not None:
+            n_before = len(gps)
+            raw_cols = list(gps_df.columns.intersection(gps.columns))
             gps = filter_speed_outliers_predict(gps, max_speed, cfg)
+            if len(gps) < n_before:
+                # The filter overwrites speed_ms with coordinate speed and leaves
+                # acceleration/jerk/bearing from the removed points: recompute
+                # every motion feature from the remaining points, as in fit().
+                gps = extract_point_features(gps[raw_cols], cfg)
 
         return gps
 

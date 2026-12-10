@@ -72,6 +72,9 @@ def _compute_speed_from_coords(df: pd.DataFrame, config: ModeDetectConfig) -> pd
     dt = ts.diff().dt.total_seconds().values
 
     speed = np.divide(dist, dt, out=np.full(len(dist), np.nan), where=(dt > 0) & np.isfinite(dt))
+    # First point of each trip has no predecessor (was measured from the previous trip)
+    keys = df[config.col_trip_key].to_numpy()
+    speed[np.r_[True, keys[1:] != keys[:-1]]] = np.nan
     return pd.Series(speed, index=df.index)
 
 

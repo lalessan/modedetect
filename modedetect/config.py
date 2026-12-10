@@ -65,6 +65,22 @@ class ModeDetectConfig:
     #   During predict(): max across all training modes is used.
     #   max_speed_ms overrides the learned threshold if set.
     max_speed_ms: float | None = None
+    #   False = skip fit()'s two label-based trip filters (per-mode p99 speed,
+    #   non-walking stationary), so training trips are selected like predict() ones.
+    fit_label_filters: bool = True
+
+    # ── Label-free GPS cleaning (cleaning.py), same in fit() and predict() ─
+    clean_gps: bool = False
+    clean_zigzag_angle_deg: float | None = 150.0   # None = skip zigzag fix
+    clean_zigzag_min_dist_m: float = 10.0
+    clean_zigzag_max_passes: int = 10
+    clean_spike_detour_ratio: float | None = 2.5   # None = skip spike fix
+    clean_spike_min_detour_m: float = 50.0
+    clean_min_interval_s: float = 5.0              # 0 = no thinning
+    clean_stationary_m: float = 150.0              # 0 = keep stationary trips
+    clean_max_jump_m: float | None = 2000.0
+    clean_max_speed_kmh: float | None = 500.0      # checked on steps with dt >= 5 s
+    clean_max_median_interval_s: float | None = 120.0
 
     # ── Motion feature extraction ─────────────────────────────────────
     gap_offset_s: float = 13.0  # added to median dt to define intra-trip gaps
